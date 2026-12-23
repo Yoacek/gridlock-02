@@ -56534,7 +56534,7 @@ static float sceneCastRay(vec3,vec3,float,SceneCastHit&);
 static void sceneCastImpact(const SceneCastHit&,float,vec3,vec3);
 static void sceneCastSeatImpact(Vehicle&,int,bool,float);
 // Bound by the westward art integration; native HUD/gameplay does not depend on these meshes.
-static void (*westWeaponPainter)(MB&,int) = nullptr;
+static void (*westWeaponPainter)(MB&,int) = westProp;
 struct Player {
   // ---- state ----
   enum Act { A_MOVE, A_AIR, A_LAND, A_ROLL, A_CLIMB, A_VAULT, A_FENCE, A_HIT };
