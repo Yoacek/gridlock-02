@@ -51284,6 +51284,7 @@ struct Life {
   };
   struct Npc {
     float doorUntil = -1;
+    float frostT = 0, frostBlink = 0;  // Street Kit: temporary, local to this actor
     float hearAgain = -1; // acoustic response, not the time of a crime report
     int8_t pendingFlinch = -1; // -1 normal fear; 0 flee or 1 seek shelter when the hesitation ends
     bool toShelter = false;
@@ -53275,6 +53276,13 @@ struct Life {
     }
     n.sayT -= dt;
     n.stun -= dt;
+    if (n.frostT > 0) {
+      n.frostT = std::max(0.f,n.frostT-dt);
+      if ((n.frostBlink-=dt)<=0 && len(n.p-me)<10.f) {
+        n.frostBlink=.18f;
+        fx.burst(n.p+vec3{0,.23f,0},{0,.13f,0},2,.18f,{.6f,1.3f,1.7f},.76f,.072f,Fx::SPARK,0,.42f);
+      }
+    }
     n.cool -= dt;
     n.eyeT -= dt;
     n.bite -= dt;
@@ -53747,6 +53755,7 @@ struct Life {
     }
 
     // ---- move
+    speed *= StreetKit::frostSpeed(n.frostT);
     if (n.stun > 0 || (n.cool > .6f && n.mode != M_FIGHT && n.mode != M_FLEE && n.mode != M_CHASE)) speed = 0;
     if (n.mode != M_DIVE) {
       if (speed > .05f && (n.think -= dt) <= 0) {

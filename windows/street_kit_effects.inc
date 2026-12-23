@@ -26,6 +26,42 @@
       }
     }
   }
+  void touchStreetKitCrowd(int slot, vec3 origin, vec3 f) {
+    if (slot < WP_GLIMMER || slot > WP_TAFFY) return;
+    Life::Npc *bounce = nullptr;
+    float closest = 1e6f;
+    for (auto &n : life.folk()) {
+      // Only nearby live, independently moving pedestrians. Don't interrupt
+      // scripted characters, vehicle transfers or ragdoll recovery.
+      if (!Life::up(n) || n.hp <= 0 || n.puppet || n.mode==Life::M_PUPPET ||
+          n.mode==Life::M_SIT || gTime<n.doorUntil) continue;
+      const vec3 d=n.p-hero.p;
+      const auto effect=StreetKit::contact(slot,d.x,d.z,d.y,f.x,f.z);
+      if (effect==StreetKit::NO_CONTACT || !W.clear(origin,n.p+vec3{0,.95f,0})) continue;
+      if (effect==StreetKit::CONFETTI_STAGGER) {
+        n.stun=std::max(n.stun,.68f);
+        if (n.mode==Life::M_FIGHT) n.a=9;
+        life.startle(n,origin,.90f);
+        fx.burst(n.p+vec3{0,1.3f,0},{0,.90f,0},7,.58f,{2.0f,.65f,1.35f},.85f,.08f,Fx::LEAF,-.8f,.78f);
+      } else if (effect==StreetKit::POWDER_SLOW) {
+        n.frostT=std::max(n.frostT,2.7f);
+        n.frostBlink=0;
+        fx.burst(n.p+vec3{0,.34f,0},{0,.60f,0},12,.55f,{.6f,1.45f,1.95f},.85f,.09f,Fx::SPARK,-.1f,1.12f);
+      } else {
+        const float q=d.x*d.x+d.z*d.z;
+        if (q<closest) { closest=q; bounce=&n; }
+      }
+    }
+    if (bounce) {
+      auto &n=*bounce;
+      const vec3 out=norm(flat(n.p-hero.p));
+      n.slide=out*2.35f;  // short animation-driven spring step, resolved by normal crowd movement
+      n.stun=std::max(n.stun,.30f);
+      if (n.mode==Life::M_FIGHT) n.a=9;
+      life.startle(n,origin,.78f);
+      fx.burst(n.p+vec3{0,.8f,0},out*.72f+vec3{0,.84f,0},13,.75f,{2.2f,.55f,1.74f},.88f,.11f,Fx::SPARK,0,.67f);
+    }
+  }
   void playStreetKit(int slot) {
     if (!sandbox.unlimitedAmmo) {
       if (hero.ammo[slot] <= 0) { snd.play(SX_CLICK,.5f); fireT = .35f; return; }
@@ -33,6 +69,7 @@
     }
     fireT = StreetKit::catalog[slot].cooldown;
     const vec3 p = hero.p + vec3{0,1.18f,0}, f = yawDir(hero.yaw);
+    touchStreetKitCrowd(slot,p,f);
     switch (slot) {
       case WP_GLIMMER:
         for (auto color : {0xff69c8u, 0x61e6ffu, 0xfde668u})

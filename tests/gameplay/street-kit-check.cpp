@@ -18,6 +18,16 @@ int main() {
   }
   assert(sector(0,.1f,.4f)==-1 && sector(.3f,0,.4f)==-1);
   assert(sector(std::numeric_limits<float>::quiet_NaN(),0,.4f)==-1);
+  assert(contact(WP_GLIMMER,0,-1,0,1,0)==CONFETTI_STAGGER);
+  assert(contact(WP_GLIMMER,4,0,0,1,0)==NO_CONTACT);
+  assert(contact(WP_SNOWDAY,4,2,0,1,0)==POWDER_SLOW);
+  assert(contact(WP_SNOWDAY,-4,0,0,1,0)==NO_CONTACT);
+  assert(contact(WP_SNOWDAY,4,0,2,1,0)==NO_CONTACT);
+  assert(contact(WP_TAFFY,4,1,0,1,0)==CANDY_BOUNCE);
+  assert(contact(WP_TAFFY,1,4,0,1,0)==NO_CONTACT);
+  assert(contact(WP_TAFFY,0,0,0,1,0)==NO_CONTACT);
+  assert(contact(WP_NEON,2,0,0,1,0)==NO_CONTACT);
+  assert(frostSpeed(2.f)<.31f && frostSpeed(0.f)==1.f);
   assert(primaryMarker(false,false)==NO_MARKER && primaryMarker(false,true)==PLAYER_PIN);
   assert(primaryMarker(true,false)==ACTIVE_GOAL && primaryMarker(true,true)==ACTIVE_GOAL);
   assert(distance(0,0)=="0 m" && distance(3,4)=="5 m" && distance(-3,-4)=="5 m");

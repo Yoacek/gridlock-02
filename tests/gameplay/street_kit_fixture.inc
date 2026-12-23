@@ -27,6 +27,42 @@ static void kitPicture(const char* name,View v) {
   for(int y=height-1;y>=0;--y)fwrite(rgb.data()+size_t(y)*width*3,1,width*3,f);
   fclose(f);
 }
+static void kitCrowdQA() {
+  // Stage a synthetic procedural crowd away from the city. Nothing touches a profile,
+  // NPC health, the police meter, or game-world geometry, and the original slots return.
+  const vec3 start=hero.p, at={150,420,85};
+  const float yaw=hero.yaw, heat=hero.heat;
+  const int w=hero.weapon;
+  const float fire=player.fireT, stamina=hero.stamina, boost=player.taffyT;
+  const int glimmer=hero.ammo[WP_GLIMMER], snow=hero.ammo[WP_SNOWDAY], taffy=hero.ammo[WP_TAFFY];
+  Life::Npc saved[4]={life.npc[0],life.npc[1],life.npc[2],life.npc[3]};
+  hero.p=at;hero.yaw=0;
+  auto stage=[&](int i,vec3 d,bool puppet=false) {
+    auto &n=life.npc[i]; n=Life::Npc{};n.on=true;n.p=at+d;n.mode=Life::M_FIGHT;n.a=.06f;n.puppet=puppet;
+  };
+  Input press;press.hit[K_KICK]=true;
+  auto use=[&](int slot) {hero.weapon=slot;hero.ammo[slot]=4;player.fireT=0;player.arms(press,DT);};
+  stage(0,{1,0,1});stage(1,{5,0,0});stage(2,{-2,0,0});stage(3,{1,0,0},true);
+  use(WP_GLIMMER);
+  kitCheck(life.npc[0].stun>.65f&&life.npc[0].a==9&&life.npc[2].stun>.65f&&life.npc[1].stun==0&&
+           life.npc[3].stun==0&&hero.ammo[WP_GLIMMER]==3,"Glimmer interrupts a nearby cartoon crowd without touching out-of-zone or scripted NPCs");
+  player.arms(press,DT);
+  kitCheck(hero.ammo[WP_GLIMMER]==3&&player.fireT>0,"contact gadget cannot spend or repeat during cooldown");
+  stage(0,{4,0,1});stage(1,{-4,0,0});stage(2,{2,2,0});stage(3,{8,0,0});
+  hero.stamina=.10f;use(WP_SNOWDAY);
+  kitCheck(life.npc[0].frostT>2.6f&&life.npc[0].stun==0&&life.npc[1].frostT==0&&life.npc[2].frostT==0&&
+           life.npc[3].frostT==0&&hero.stamina>.40f&&hero.ammo[WP_SNOWDAY]==3,
+           "Snowday slows the front zone only, excludes another level, and still cools the player");
+  stage(0,{4,0,.8f});stage(1,{3,0,0});stage(2,{.8f,0,3});stage(3,{-3,0,0});
+  use(WP_TAFFY);
+  kitCheck(life.npc[1].slide.x>2&&life.npc[1].a==9&&len2(life.npc[0].slide)==0&&len2(life.npc[2].slide)==0&&
+           len2(life.npc[3].slide)==0&&player.taffyT>2.8f&&hero.ammo[WP_TAFFY]==3,
+           "Taffy spring-steps just the nearest eligible front NPC while preserving the player's boost");
+  bool intact=true;for(int i=0;i<4;i++){intact&=life.npc[i].hp==1&&life.npc[i].rag<0;life.npc[i]=saved[i];}
+  kitCheck(intact&&hero.heat==heat,"new arcade interactions do not apply damage, ragdolls or wanted heat");
+  hero.p=start;hero.yaw=yaw; hero.weapon=w;hero.ammo[WP_GLIMMER]=glimmer;hero.ammo[WP_SNOWDAY]=snow;hero.ammo[WP_TAFFY]=taffy;
+  hero.stamina=stamina;player.taffyT=boost;player.fireT=fire;
+}
 static void streetKitQA() {
   SaveData old;old.guns=15;old.weapon=WP_SMG;old.ammo[2]=8;old.ammo[3]=37;const auto legacy=Saves::text(old);
   SaveData back;kitCheck(legacy.find("ammo 0 0 8 37\n")!=std::string::npos && Saves::parse(legacy,back) &&
@@ -93,6 +129,7 @@ static void streetKitQA() {
   game.in.down[K_HARD]=true;game.steerStreetKit();hero.mode=mode;game.in.down[K_HARD]=false;game.steerStreetKit();
   kitCheck(!streetKitWheelState.active,"driving blocks a radial hold without changing control state");
 
+  kitCrowdQA();
   const View marks=kitFrame();
   gDash.goalOn=false;gDash.pinOn=true;gDash.pin=hero.p+vec3{400,150,300};
   kitPicture("street-kit-personal-pin",marks);

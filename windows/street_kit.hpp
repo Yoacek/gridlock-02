@@ -24,9 +24,9 @@ inline constexpr Item catalog[WP_N] = {
   {"Submachine Gun","CLASSIC","Hold to fire.",0xff9f6b,90,300,.085f},
   {"Switchback Rifle","CLASSIC","Hold to fire.",0x79efcd,64,180,.155f},
   {"Comet RPG","CLASSIC","Spin up the Comet.",0xff7c61,4,12,1.10f},
-  {"Glimmer Pop","PARTY / CONFETTI","Throws a pocket parade.",0xffb5fb,16,48,.50f},
-  {"Snowday","UTILITY / COOL DOWN","Fresh snow. Restores stamina.",0x8be4ff,10,30,2.15f},
-  {"Taffy Relay","UTILITY / SPRINT","A short, sweet sprint boost.",0xfda5d3,8,24,2.25f},
+  {"Glimmer Pop","PARTY / CONFETTI","Confetti staggers nearby NPCs.",0xffb5fb,16,48,.50f},
+  {"Snowday","UTILITY / COOL DOWN","Slows NPCs. Refills stamina.",0x8be4ff,10,30,2.15f},
+  {"Taffy Relay","UTILITY / SPRINT","Spring-back and sprint boost.",0xfda5d3,8,24,2.25f},
   {"Neon Stencil","STYLE / LIGHT TRAIL","Leaves ribbons as you run.",0xa6f879,12,36,1.15f},
   {"Kite Signal","STYLE / SKY LANTERN","A sky lantern at this spot.",0xffcf5a,6,18,1.85f}
 };
@@ -103,6 +103,20 @@ struct Wheel {
     return out;
   }
 };
+// These are overlap zones and temporary crowd states in the arcade simulation,
+// not classic shot, damage, vehicle or police mechanics.
+enum Contact { NO_CONTACT, CONFETTI_STAGGER, POWDER_SLOW, CANDY_BOUNCE };
+inline Contact contact(int slot, float x, float z, float height, float forwardX, float forwardZ) {
+  if (std::abs(height)>1.05f) return NO_CONTACT;
+  const float d2=x*x+z*z;
+  const float front=x*forwardX+z*forwardZ;
+  if (slot==WP_GLIMMER && d2<=3.35f*3.35f) return CONFETTI_STAGGER;
+  if (slot==WP_SNOWDAY && d2<=6.5f*6.5f && front>=.58f*std::sqrt(d2)) return POWDER_SLOW;
+  if (slot==WP_TAFFY && d2>.09f && d2<=5.2f*5.2f && front>=.72f*std::sqrt(d2)) return CANDY_BOUNCE;
+  return NO_CONTACT;
+}
+inline constexpr float frostSpeed(float frostT) { return frostT > 0 ? .30f : 1.f; }
+
 enum Marker { NO_MARKER, PLAYER_PIN, ACTIVE_GOAL };
 inline constexpr Marker primaryMarker(bool goal, bool pin) {
   return goal ? ACTIVE_GOAL : pin ? PLAYER_PIN : NO_MARKER;

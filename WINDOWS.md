@@ -36,7 +36,7 @@ Listen to the portrait on the meter: the record collector dislikes hard braking,
 
 **On foot**, hold **I** to open the Street Kit wheel. Point with the mouse or use **A/D** to cycle owned items. Release **I**, click, or press **Enter** to equip; **Esc** or right-click cancels. On an XInput controller, hold **LB**, point with the **right stick**, then release **LB** or press **A**; **B** cancels. **1–6** still select the six original slots. The wheel stays out of driving, cab rides, skate tricks, cutscenes, and menus.
 
-At **Sal's Surplus**, stand by the **bat counter** and cycle arcade stock with **L**. Press **E** to buy an item or refill its charges. Use **J** or left-click to use a selected gadget. Glimmer Pop throws confetti, Snowday restores stamina, Taffy Relay briefly boosts sprinting, Neon Stencil traces your steps in light, and Kite Signal leaves a temporary sky lantern. **F2 > All weapons** includes these gadgets in the sandbox.
+At **Sal's Surplus**, stand by the **bat counter** and cycle arcade stock with **L**. Press **E** to buy an item or refill its charges. Use **J** or left-click to use a selected gadget. Glimmer Pop's confetti briefly staggers nearby characters; Snowday slows characters ahead and restores your stamina; Taffy Relay springs back the nearest character ahead and briefly boosts your sprint; Neon Stencil traces your steps in light, and Kite Signal leaves a temporary sky lantern. **F2 > All weapons** includes these gadgets in the sandbox.
 
 The minimap badge gives straight-line distance to the active mission waypoint, or to your personal pink pin when no mission waypoint is active. It switches from meters to kilometers and disappears when neither exists.
 
