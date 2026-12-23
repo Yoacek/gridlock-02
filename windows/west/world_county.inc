@@ -59,7 +59,7 @@
     sign(-2018,-771,15,-PI/2,6);
     sign(-2743,-871,10,-PI/2,6);
     sign(-2320,-747,11,PI,5);
-    sign(-3070,-714,12,PI,5);
+    sign(-3046,-714,12,PI,5);
     sign(-2716,-580,14,PI/2,5);
     sign(-2572,235,13,0,6);
 
@@ -74,14 +74,29 @@
       grove(x,y,z,h,leaf,17*i+(int)fabsf(x),false);
       if(fine) solid(SOL_CYL,{x,y,z},{.22f,0,.22f},0,y-1,y+h*.54f,y+h*.54f,SF_WOOD,true);
     }
+    // Field boundaries and small copses seen from the road.
+    for(vec4 q:{vec4{-2631,-610,-2420,-610},vec4{-2422,-576,-2422,-406},
+               vec4{-2780,-898,-3080,-898},vec4{-3400,-450,-2990,-450},
+               vec4{-2340,-711,-2520,-695},vec4{-2698,202,-3380,202},
+               vec4{-2060,440,-2190,480},vec4{-3500,590,-3100,590}}) {
+      vec3 a{q.x,0,q.y},b{q.z,0,q.w};
+      int n=int(len(b-a)/11);
+      for(int i=0;i<n;++i) {
+        Rng tree(1089+i);
+        vec3 p=lerp(a,b,(i+.5f)/n)+vec3{tree.r(-3,3),0,tree.r(-3,3)};
+        if(!t.has(p.x,p.z) || west::roadDistance(p.x,p.z)<13 || west::approach(p.x,p.z)<8) continue;
+        p.y=terrainY(p.x,p.z);
+        grove(p.x,p.y,p.z,tree.r(6,11),i%4?0x52632b:0xaf692d,603+i,fine);
+      }
+    }
     // Awns, tractor rows and round bales, stamped on level pasture only.
     for(vec4 f:{vec4{-3400,-390,-2940,-22},vec4{-2450,-242,-2100,180},vec4{-3500,763,-3140,900}}) {
       for(float x=f.x+3;x<f.z;x+=7) for(float z=f.y+12;z<f.w;z+=24) {
         if(!t.has(x,z)) continue;
-        slab(x,z,3.5f,12,.013f,S(0xa88b44,M_GRASS));
-        slab(x,z,2.4f,12,.031f,S(0xc3a451,M_GRASS));
+        slab(x,z,3.5f,12,.013f,S(0x94662e,M_PLAIN));
+        slab(x,z,2.4f,12,.031f,S(0xb68940,M_PLAIN));
         if(fine) for(float v:{-2.f,0.f,2.f})
-          block({x+v,Y+.15f,z},{.43f,.15f,11.8f},S(0xbaa044,M_GRASS));
+          block({x+v,Y+.15f,z},{.43f,.15f,11.8f},S(0xb68843,M_PLAIN));
         if(((int)(x*17+z*13))%41==0) {
           m.st=S(0xd0a45f,M_WOOD);
           m.cyl({x-1,Y+1,z},{x+1,Y+1,z},1,1,12);
@@ -146,7 +161,10 @@
         m.st=tin; m.cyl(p,p+vec3{0,20,0},4.75f,4.75f,20);
         m.st=roof; m.cyl(p+vec3{0,20,0},p+vec3{0,23,0},5,.48f,20);
         if(fine) {
-          for(int i=0;i<8;i++) m.cyl(p+vec3{0,2.5f*i,0},p+vec3{0,2.5f*i+.08f,0},4.8f,4.8f,18);
+          for(int i=0;i<8;i++) m.cyl(p+vec3{0,2.5f*i,0},p+vec3{0,2.5f*i+.08f,0},4.8f,4.8f,20);
+          for(float b:{-.32f,.32f}) m.cyl(p+vec3{b,0,4.95f},p+vec3{b,20,4.95f},.047f,.047f,6);
+          for(int j=0;j<52;j++) m.box(p+vec3{0,.4f+j*.38f,4.95f},{.36f,.023f,.032f});
+          for(int j=0;j<=4;j++) m.box(p+vec3{0,.4f+j*4.8f,4.81f},{.36f,.06f,.18f});
           solid(SOL_CYL,p,{4.75f,0,4.75f},0,Y,Y+20,Y+20,SF_METAL);
         }
       }
@@ -190,6 +208,8 @@
       Way fairway({a,b});
       for(int k=-4;k<=4;k++) ribbon(fairway,0,1,2.4f*k-1.2f,2.4f*k+1.2f,.028f,S(k%2?0x628b41:0x71a047,M_PLAIN));
       vec3 sand=lerp(a,b,.72f)+fairway.s[0]*12.f;
+      m.st=S(0x6a9c49,M_PLAIN);
+      m.cyl(a,a+vec3{0,.046f,0},3.4f,3.4f,18);
       m.st=S(0xdac693,M_ROOF); m.ball(sand,{6,.16f,4},16,6);
       m.st=S(0x86b554,M_PLAIN); m.cyl(b,b+vec3{0,.052f,0},11,11,26);
       m.st=roof; m.cyl(b,b+vec3{0,.062f,0},.17f,.17f,12);
@@ -243,7 +263,7 @@
         m.st=roof;
         strut(m,p+vec3{i*6.f,4.7f,-6.8f},p+vec3{i*6.f,8.94f,6.8f},.23f,.32f);
       }
-      for(float x:{-14.f,0.f,14.f}) block(p+vec3{x,10,6},{.13f,3.3f,.13f},tin,SF_METAL);
+      for(float x:{-14.f,0.f,14.f}) block(p+vec3{x,11,6},{.13f,2.25f,.13f},tin,SF_METAL);
       block(p+vec3{0,13.2f,1},{16,.18f,6},roof,SF_METAL);
       block(p+vec3{0,6.70f,0},{3,.07f,.13f},S(0xffbb60,M_GLOW,.5f,1));
       if(fine) wLamp(p+vec3{0,4,0},{3,1.6f,.7f},16);

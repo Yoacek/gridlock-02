@@ -72,8 +72,8 @@ static void westRotorcraft(Mesh &o,Mesh &blades,Mesh &tail,bool law) {
   m.st = S(0x0a0f16, M_CARPAINT, .06f);
   m.ball({1.45f, 1.52f, 0}, {law?1.12f:1.26f, law?.66f:.76f, law?.82f:.90f}, 18, 10);
   for (float z : {-1.f, 1.f}) {
-    m.quad({.75f, 1.35f, z * 1.012f}, {-.75f, 1.42f, z * 1.02f}, {-.75f, 1.98f, z * .86f}, {.75f, 1.95f, z * .84f});
-    m.quad({.75f, 1.95f, z * .84f}, {-.75f, 1.98f, z * .86f}, {-.75f, 1.42f, z * 1.02f}, {.75f, 1.35f, z * 1.012f});
+    m.quad({.75f, 1.35f, z * 1.057f}, {-.75f, 1.42f, z * 1.058f}, {-.75f, 1.98f, z * .997f}, {.75f, 1.95f, z * .985f});
+    m.quad({.75f, 1.95f, z * .985f}, {-.75f, 1.98f, z * .997f}, {-.75f, 1.42f, z * 1.058f}, {.75f, 1.35f, z * 1.057f});
   }
   m.st = S(navy, M_CARPAINT, .3f);
   m.box({-.35f, 2.42f, 0}, {.85f, .24f, .36f});
@@ -97,7 +97,7 @@ static void westRotorcraft(Mesh &o,Mesh &blades,Mesh &tail,bool law) {
   m.cyl({2.15f, .36f, 0}, {2.16f, .355f, 0}, .17f, .17f, 14);
   for (float z : {-1.f, 1.f}) {
     m.st = S(0xffffff, M_SIGN, .45f);
-    vec3 a{-.35f - .8f * z, 1.02f, z * 1.03f}, b{-.35f + .8f * z, 1.02f, z * 1.03f}, up{0, .36f, -z * .012f};
+    vec3 a{-.35f - .8f * z, 1.02f, z * 1.066f}, b{-.35f + .8f * z, 1.02f, z * 1.066f}, up{0, .36f, -z * .012f};
     m.quadUV(a, b, b + up, a + up, LawSigns::side);
     vec3 c{-4.0f - .5f * z, 2.0f, z * .235f}, d{-4.0f + .5f * z, 2.0f, z * .235f};
     m.quadUV(c, d, d + vec3{0, .24f, 0}, c + vec3{0, .24f, 0}, LawSigns::tail);
@@ -122,8 +122,8 @@ static void westRotorcraft(Mesh &o,Mesh &blades,Mesh &tail,bool law) {
   }
   for(float s:{-1.f,1.f}){
     m.st=S(white,M_PAINT);
-    m.cyl({-.97f,1.13f,.974f*s},{-.81f,2,.846f*s},.039f,.046f,7);
-    m.cyl({.78f,1.13f,1.01f*s},{.73f,2,.84f*s},.039f,.046f,7);
+    m.cyl({-.97f,1.13f,1.061f*s},{-.81f,2,.992f*s},.039f,.046f,7);
+    m.cyl({.78f,1.13f,1.061f*s},{.73f,2,.99f*s},.039f,.046f,7);
     m.cyl({.25f,.66f,.843f*s},{-1.73f,1.14f,.593f*s},.075f,.036f,8);
     m.st=S(law?0x17223e:0xf9aa25,M_PAINT);
     m.cyl({-2.36f,1.92f,0},{-3.10f,1.98f,0},.35f,.295f,12);
@@ -136,10 +136,10 @@ static void westRotorcraft(Mesh &o,Mesh &blades,Mesh &tail,bool law) {
       m.box({-.45f,2.51f,.49f*s},{.155f,.049f,.077f});
     }else{
       m.st=S(0xffb429,M_PAINT);
-      m.box({-.13f,1.091f,s*1.022f},{.89f,.061f,.019f});
+      m.box({-.13f,1.091f,s*1.061f},{.89f,.061f,.019f});
       m.box({-6.25f,3.45f,0},{.33f,.17f,.041f});
       m.st=S(white,M_PAINT);
-      m.box({-.13f,.97f,s*1.012f},{.89f,.065f,.019f});
+      m.box({-.13f,.97f,s*1.059f},{.89f,.065f,.019f});
     }
   }
   m.st=S(white,M_PAINT);
