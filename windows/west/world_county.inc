@@ -170,7 +170,8 @@
           for(float z:{-14.f,14.f}) {
             vec3 q=p+vec3{10*s,0,z};
             block(q+vec3{0,4,0},{.09f,4,.09f},roof,SF_METAL);
-            block(q+vec3{0,8,0},{.25f,.37f,1},S(0xfff4ce,M_GLOW,.4f,1));
+            block(q+vec3{0,8,0},{.15f,.28f,.83f},roof);
+            for(float b:{-.52f,0.f,.52f}) block(q+vec3{-.16f*s,7.96f,b},{.05f,.19f,.19f},S(0xfff4ce,M_GLOW,.4f,.64f));
             wLamp(q+vec3{-2*s,7,0},{4,4,3.6f},29);
           }
         }
@@ -187,10 +188,10 @@
       vec3 a=west::tees[i], b=west::cups[i];
       if(!t.has(a.x,a.z)) continue;
       Way fairway({a,b});
-      for(int k=-4;k<=4;k++) ribbon(fairway,0,1,2.4f*k-1.2f,2.4f*k+1.2f,.028f,S(k%2?0x648e41:0x719b4a,M_GRASS));
+      for(int k=-4;k<=4;k++) ribbon(fairway,0,1,2.4f*k-1.2f,2.4f*k+1.2f,.028f,S(k%2?0x628b41:0x71a047,M_PLAIN));
       vec3 sand=lerp(a,b,.72f)+fairway.s[0]*12.f;
       m.st=S(0xdac693,M_ROOF); m.ball(sand,{6,.16f,4},16,6);
-      m.st=S(0x86b554,M_GRASS); m.cyl(b,b+vec3{0,.052f,0},11,11,26);
+      m.st=S(0x86b554,M_PLAIN); m.cyl(b,b+vec3{0,.052f,0},11,11,26);
       m.st=roof; m.cyl(b,b+vec3{0,.062f,0},.17f,.17f,12);
       m.st=paint; m.cyl(b,b+vec3{0,2.5f,0},.032f,.032f,6);
       block(b+vec3{.42f,2.21f,0},{.43f,.28f,.024f},S(i==1?0xf9bd29:0xda3823,M_PAINT));
@@ -211,7 +212,7 @@
       }
     }
     if(t.has(-3060,-600)) {
-      // The activity painter animates the targets, even in attract mode.
+      // The activity painter draws the moving plates during play.
       vec3 p=west::range;
       slab(p.x,-602,11,15,.029f,S(0xa58c67,M_ROOF));
       block(p+vec3{0,3,-25},{11,3,.42f},S(0x214559,M_CORRUGATE),SF_WOOD);
@@ -220,6 +221,8 @@
         block(p+vec3{10*s,2,-1},{.12f,2,.12f},roof,SF_METAL);
       }
       for(int k=-5;k<=5;k++) block(p+vec3{2.f*k,4.1f,-1},{1,.18f,3.8f},k%2?paint:wood,SF_WOOD);
+      block(p+vec3{0,4.9f,2.7f},{3.6f,1.26f,.13f},roof);
+      decal(m,p+vec3{-3.5f,3.72f,2.85f},{7,0,0},{0,2.42f,0},tGreen[12],.4f);
       for(int k=0;k<5;k++) {
         auto q=west::plate(k);
         block(q-vec3{0,1.31f,0},{.77f,.19f,.42f},roof,SF_METAL);
@@ -231,14 +234,18 @@
       // The pull-out opens directly into the grandstand's old service bay.
       vec3 p=west::monster;
       for(float s:{-1.f,1.f}) for(int i=-2;i<=2;++i)
-        block(p+vec3{i*6.f,3.5f,s*6},{.2f,3.5f,.2f},tin,SF_METAL);
+        block(p+vec3{i*6.f,3.55f+1.05f*s,s*6},{.2f,3.55f+1.05f*s,.2f},tin,SF_METAL);
       for(int i=0;i<9;++i) {
         float z=i*1.55f-6.2f;
         block(p+vec3{0,5+.52f*i,z},{15,.32f,.82f},i%3?wood:paint,SF_WOOD);
       }
+      for(int i=-2;i<=2;++i){
+        m.st=roof;
+        strut(m,p+vec3{i*6.f,4.7f,-6.8f},p+vec3{i*6.f,8.94f,6.8f},.23f,.32f);
+      }
       for(float x:{-14.f,0.f,14.f}) block(p+vec3{x,10,6},{.13f,3.3f,.13f},tin,SF_METAL);
       block(p+vec3{0,13.2f,1},{16,.18f,6},roof,SF_METAL);
-      block(p+vec3{0,4.52f,0},{3,.07f,.13f},S(0xffbb60,M_GLOW,.5f,1));
+      block(p+vec3{0,6.70f,0},{3,.07f,.13f},S(0xffbb60,M_GLOW,.5f,1));
       if(fine) wLamp(p+vec3{0,4,0},{3,1.6f,.7f},16);
     }
 
@@ -256,7 +263,7 @@
       }
     }
     if(t.has(-3400,330)) {
-      slab(-3400,325,80,32,.034f,S(0x88867c,M_SIDEWALK,.91f));
+      slab(-3400,325,80,32,.034f,S(0x88867c,M_ASPHALT,.91f));
       for(float x:{-3420.f,-3370.f}) {
         vec3 p{x,Y,330};
         m.st=tar; m.cyl(p,p+vec3{0,.045f,0},12,12,32);
@@ -278,6 +285,18 @@
         block(p+vec3{18*s,5,12},{4,5,.3f},S(0x853330,M_CORRUGATE),SF_METAL);
         for(int j=0;j<5;++j) block(p+vec3{18*s,8.5f,j*4.f-9},{.1f,.1f,2},paint);
         if(fine) wLamp(p+vec3{10*s,8,4},{3.6f,3.3f,2.5f},28);
+      }
+      for(int j=-3;j<=3;++j) {
+        float x=j*6.f;
+        block(p+vec3{x,9.5f,0},{.11f,.19f,11.8f},tin);
+        for(float side:{-1.f,1.f}) {
+          vec3 q=p+vec3{x,0,side*11.4f};
+          if(side<0 || fabsf(x)>15) block(q+vec3{0,4.7f,0},{.12f,4.7f,.12f},roof,SF_METAL);
+        }
+      }
+      for(int j=0;j<7;++j) {
+        block(p+vec3{-18.f+j*6,7.f,-11.63f},{2.5f,1.2f,.07f},S(0x7897ab,M_CARPAINT,.18f));
+        block(p+vec3{-18.f+j*6,9.24f,0},{.1f,.075f,2.3f},S(0xffe6b4,M_GLOW,.5f,.72f));
       }
       block(p+vec3{0,9.3f,12},{14,.7f,.35f},tin,SF_METAL);
       decal(m,p+vec3{-5,8.5f,12.41f},{10,0,0},{0,3.6f,0},tGreen[13],.45f);
