@@ -1,5 +1,6 @@
 // Native Win32 shell for the original Game; the game simulation, meshes, shaders and menus remain shared.
 #include "frame_clock.hpp"
+#include "street_kit_pad.hpp"
 namespace winhost {
 static HWND win;static HDC dc;static HGLRC rc;static Held held;static Pacer pace;
 static bool quit=false,ready=false,grabbed=false,full=false;static int width=1280,height=720;static WINDOWPLACEMENT saved{sizeof(WINDOWPLACEMENT)};
@@ -7,6 +8,7 @@ static FILE* logFile=nullptr;
 static void trace(const char*s){if(logFile){fprintf(logFile,"%s\n",s);fflush(logFile);}}
 static double clockSec(){using C=std::chrono::steady_clock;return std::chrono::duration<double>(C::now().time_since_epoch()).count();}
 static DriveFrameClock motionClock;
+static StreetKitPad streetPad;
 static HMONITOR pacingMonitor=nullptr;
 static bool monitorMoved=true,modeChanged=true;
 static void checkMonitor(){
@@ -47,7 +49,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
  case WM_CLOSE: quit=true;return 0;
  case WM_SIZE:width=std::max(1,(int)LOWORD(lp));height=std::max(1,(int)HIWORD(lp));return 0;
  case WM_ERASEBKGND:return 1;
- case WM_KILLFOCUS:captureMouse(false);held.none(game.in);front.press=false;if(ready&&game.mode==Game::PLAY){game.mode=Game::PAUSE;front.openPause();}return 0;
+ case WM_KILLFOCUS:captureMouse(false);held.none(game.in);game.cancelStreetKitFocus();front.press=false;if(ready&&game.mode==Game::PLAY){game.mode=Game::PAUSE;front.openPause();}return 0;
  case WM_KEYDOWN:case WM_KEYUP:case WM_SYSKEYUP:case WM_SYSKEYDOWN:{
  bool down=m==WM_KEYDOWN||m==WM_SYSKEYDOWN;
  if(wp==VK_F11||(wp==VK_RETURN&&(lp&(1<<29)))){if(down&&!(lp&(1<<30)))toggleFull();return 0;}
@@ -76,7 +78,7 @@ static void run(){
  saves.open(Saves::folder());int milestone=-1;auto loading=[&](float t){pump();if(quit)throw std::runtime_error("Closed during loading");if((int)(t*10)>milestone){milestone=(int)(t*10);trace(("Loading "+std::to_string((int)(t*100))+"%").c_str());}glBindFramebuffer(GL_FRAMEBUFFER,0);front.loading(t,0,width,height);SwapBuffers(dc);};
  FlipWait wait;checkMonitor();
  game.init(loading);game.warm(0,width,height,[&](float k){loading(.95f+.05f*k);});game.in=Input();held.none(game.in);ready=true;snd.start();trace("Title ready");int prev=-1;while(!quit&&!front.quit){pump();if(quit)break;if(IsIconic(win)){Sleep(100);continue;}bool active=GetForegroundWindow()==win;ears.away=!active;R.dozing=!active;
- checkMonitor();captureMouse(!menu()&&active);double t=clockSec();game.frame(motionClock.step(t,pace.hz),0,width,height);
+ checkMonitor();captureMouse(!menu()&&active);double t=clockSec();streetPad.step(game.in,active,t);game.frame(motionClock.step(t,pace.hz),0,width,height);
  if(prev!=(int)game.mode){prev=(int)game.mode;trace(("Mode "+std::to_string(prev)).c_str());}
  pace.cost(std::max(float((clockSec()-t)*1000),R.gpuMs));double now=clockSec(),d=pace.wait(now);if(d>0){glFlush();wait.until(now+d);}double a=clockSec();SwapBuffers(dc);pace.shown(a,clockSec());if(!active)Sleep(35);
  }captureMouse(false);saves.quit();snd.stop();W.shut();trace("Closed normally");wglMakeCurrent(nullptr,nullptr);wglDeleteContext(rc);ReleaseDC(win,dc);DestroyWindow(win);

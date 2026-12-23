@@ -23,3 +23,8 @@ The headless runner includes street_sound, cast_sound and hit_marks: incidental 
 The officer_falls and civilian_falls checks cover animation-to-physics handoff, fall continuity, congestion and door transitions. Native versions can be launched with **python tests/gameplay/test-officer-falls-windows.py** and **python tests/gameplay/test-civilian-falls-windows.py**.
 
 Yellow Shift regressions: yellow_shift.cpp covers driver shifts, passengers, routes, personalities, events and one-time fare payments; traffic_roles.cpp covers routine alighting, motorist reactions, pursuit roles and squad reboarding; cab_cinema.cpp covers passenger-only view/mix lifetimes and an offline mixer comparison; windows-frame-clock-test.cpp checks variable refresh/elapsed-time accounting.
+
+## Street Kit and waypoint regressions
+
+* Build and run `tests/gameplay/street-kit-check.cpp` with C++17 for the GPU-free tests: all slot angles and boundaries, modal holds and cancels, controller unplug, the waypoint priority/units, and compatible reserve serialization widths.
+* Run `python tests/gameplay/test-street-kit-windows.py` with LLVM-MinGW and OpenGL 4.1 for native key input, reserve/ownership save roundtrips, actual Sal stock/refills, no underlying fire on a wheel click, and captures of the wheel and waypoint badge. This uses a private desktop and a separate save profile.

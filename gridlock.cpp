@@ -77,6 +77,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "windows/street_kit.hpp"
 
 // ============================================================================
 //  1. CORE MATH
@@ -393,6 +394,8 @@ struct Input {
   bool down[K_COUNT] = {}, hit[K_COUNT] = {}, rel[K_COUNT] = {};
   bool any = false;
   float mx = 0, my = 0;
+  float wheelPadX = 0, wheelPadY = 0;
+  bool wheelPad = false, wheelPadConnected = false, wheelPadConfirm = false, wheelPadCancel = false;
 };  // mx, my: mouse travel since the last tick, points
 
 static float gTime = 0;  // world time in seconds; drives water, signs and signals (rewinds during replay)
@@ -35488,10 +35491,9 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
 
 // The player, as every other system sees them. p, v and yaw are right in every mode.
 // Append only: the numeric slots are persisted in existing careers and replay snapshots.
-enum Weapon { WP_FISTS, WP_BAT, WP_PISTOL, WP_SMG, WP_RIFLE, WP_RPG, WP_N };
 static bool twoHandItem(int w) { return w == WP_SMG || w == WP_RIFLE || w == WP_RPG; }
 static float handTip(int w) { return w == WP_RPG ? .62f : w == WP_RIFLE ? .70f : w == WP_SMG ? .40f : .20f; }
-static_assert(WP_FISTS == 0 && WP_SMG == 3 && WP_N <= 16 && K_6-K_1+1 == WP_N, "keep save/replay and direct slot keys compatible");
+static_assert(K_6-K_1+1 == WP_QUICK_N, "keep the six original direct slot keys");
 // Deliberately never serialized: the first cheat protects the career checkpoint and
 // turns this run into a temporary sandbox. Opening/closing the panel alone is inert.
 struct Sandbox {
@@ -35527,6 +35529,7 @@ struct Hero {
   }
 };
 static Hero hero;
+static StreetKit::Wheel streetKitWheelState;
 // ---- particles, tyre marks and everything else that glows, smokes or splashes ----
 struct Particle {
   vec3 p, v;
@@ -52614,7 +52617,7 @@ struct Life {
   void provoke(int i, vec3 from) {
     Npc &n = npc[i];
     if (n.puppet) return;
-    bool armed = hero.weapon >= WP_PISTOL;
+    bool armed = StreetKit::classicRanged(hero.weapon);
     if (n.guts > (armed ? .97f : .62f) && !(n.kit & (KT_PRAM | KT_DOG)) && hero.veh < 0) {
       part(i);
       if (!n.vendor) leave(n);
@@ -52722,7 +52725,7 @@ struct Life {
       n.from = me;
       n.fuss = r.r(7, 12);
       n.lines = &L_FLEE;
-    } else if (n.guts > .72f && hero.veh < 0 && hero.weapon < WP_PISTOL) {
+    } else if (n.guts > .72f && hero.veh < 0 && !StreetKit::classicRanged(hero.weapon)) {
       n.mode = M_FIGHT;
       n.a = 9;
       n.fuss = r.r(8, 15);
@@ -52787,7 +52790,7 @@ struct Life {
     n.sp = 0;
   }
   bool aimedAt(const Npc &n) const {
-    if (hero.aim < .6f || hero.weapon < WP_PISTOL || hero.veh >= 0) return false;
+    if (hero.aim < .6f || !StreetKit::classicRanged(hero.weapon) || hero.veh >= 0) return false;
     vec3 d = n.p + vec3{0, 1.1f, 0} - (me + vec3{0, 1.5f, 0});
     float L = len(d);
     return L < 13 && dot(d / std::max(L, .1f), norm(hero.look)) > cosf(std::min(.5f, .45f / std::max(L, .8f) + .05f));
@@ -53180,7 +53183,7 @@ struct Life {
       if (r.chance(.5f)) speak(n, l ? *l : L_FLEE);
       if (r.chance(.3f)) shout(n, .35f);
     }
-    if (slot_ && (tick + i) % 12 == 0 && d < 14 && hero.aim > .3f && up(n) && !upset(n) && hero.weapon >= WP_PISTOL && !hero.dead &&
+    if (slot_ && (tick + i) % 12 == 0 && d < 14 && hero.aim > .3f && up(n) && !upset(n) && StreetKit::classicRanged(hero.weapon) && !hero.dead &&
         W.clear(n.p + vec3{0, 1.5f, 0}, me + vec3{0, 1.3f, 0})) {
       if (aimedAt(n) && n.guts > .24f && d < 11) {
         if (n.mode == M_SIT) unseat(n);
@@ -56397,6 +56400,8 @@ static bool scriptedDoor(const Vehicle&,int);
 static float sceneCastRay(vec3,vec3,float,SceneCastHit&);
 static void sceneCastImpact(const SceneCastHit&,float,vec3,vec3);
 static void sceneCastSeatImpact(Vehicle&,int,bool,float);
+// Bound by the westward art integration; native HUD/gameplay does not depend on these meshes.
+static void (*westWeaponPainter)(MB&,int) = nullptr;
 struct Player {
   // ---- state ----
   enum Act { A_MOVE, A_AIR, A_LAND, A_ROLL, A_CLIMB, A_VAULT, A_FENCE, A_HIT };
@@ -57063,7 +57068,7 @@ struct Player {
     } else
       hero.stamina = std::min(1.f, hero.stamina + dt / 9);
     windedT -= dt;
-    float top = sneaking ? 1.6f : aiming ? 2.3f : sprint ? 7.1f : 4.0f;
+    float top = sneaking ? 1.6f : aiming ? 2.3f : sprint ? (taffyT > 0 ? 8.65f : 7.1f) : 4.0f;
     if (slope.y < .9f) top *= lerp(.55f, 1.f, sat((slope.y - .6f) / .3f));
     actT += dt;
     if (act == A_ROLL) {
@@ -57356,7 +57361,7 @@ struct Player {
     if (i >= NPC_N && police.a[i - NPC_N].rag >= 0) return police.rag[police.a[i - NPC_N].rag].p[J_CHEST];
     return n.p + vec3{0, n.rag >= 0 ? .25f : 1.15f, 0};
   }
-  bool gunOut() const { return hero.weapon >= WP_PISTOL; }
+  bool gunOut() const { return StreetKit::classicRanged(hero.weapon); }
   // The person or vehicle nearest to a direction, preferring people. Returns false when there is nobody.
   bool pick(vec3 o, vec3 d, float range, float cone, int &npc, int &car) const {
     float best = 1e9f;
@@ -57394,24 +57399,28 @@ struct Player {
     vec3 h = sk.j[J_HAR];
     return h + aimDir * (handTip(hero.weapon) + .05f) + vec3{0, .08f, 0};
   }
+  #include "windows/street_kit_effects.inc"
   void arms(const Input &in, float dt) {
-    for (int k = 0; k < WP_N; k++)
+    for (int k = 0; k < WP_QUICK_N; k++)
       if (in.hit[K_1 + k] && hero.has[k] && hero.weapon != k) {
         hero.weapon = k;
         snd.play(k >= WP_PISTOL ? SX_RELOAD : SX_CATCH, .5f);
       }
     fireT -= dt;
+    if (StreetKit::gadget(hero.weapon) && (act==A_MOVE || act==A_AIR) && fireT<=0 &&
+        (in.hit[K_KICK] || in.hit[K_FIRE])) playStreetKit(hero.weapon);
     holdT = std::max(0.f, holdT - dt);
     flashT = std::max(0.f, flashT - dt);
     kick = damp(kick, 0, 14, dt);
     const bool free = act == A_MOVE || act == A_AIR;
     vec3 eye = hero.p + vec3{0, 1.45f, 0};
-    if (in.hit[K_Q]) {
+    const bool classic = !StreetKit::gadget(hero.weapon);
+    if (classic && in.hit[K_Q]) {
       int n0 = lockNpc;
       if (!pick(eye, norm(flat(hero.look)), 42, .55f, lockNpc, lockCar)) pick(eye, yawDir(hero.yaw), 42, .2f, lockNpc, lockCar);
       if (lockNpc >= 0 && lockNpc == n0) pick(eye, yawDir(hero.yaw), 42, .55f, lockNpc, lockCar);
     }
-    bool q = in.down[K_Q], mouse = in.down[K_AIM] || (in.down[K_FIRE] && gunOut());
+    bool q = classic && in.down[K_Q], mouse = classic && (in.down[K_AIM] || (in.down[K_FIRE] && gunOut()));
     if (!q || (lockNpc >= 0 && (!life.npc[lockNpc].on || len(chestOf(lockNpc) - eye) > 55)) || (lockCar >= 0 && !cars.v[lockCar].on)) lockNpc = lockCar = -1;
     if (int a, b; lockNpc >= NPC_N && life.npc[lockNpc].rag >= 0 && pick(eye, aimDir, 42, .55f, a, b) && a >= NPC_N)
       lockNpc = a;  // one policeman down: on to the next
@@ -57464,7 +57473,7 @@ struct Player {
       } else
         shoot();
     }
-    bool hitK = !gunOut() && (in.hit[K_KICK] || in.hit[K_FIRE]), hitL = in.hit[K_HEEL];
+    bool hitK = !StreetKit::charges(hero.weapon) && (in.hit[K_KICK] || in.hit[K_FIRE]), hitL = in.hit[K_HEEL];
     if (act == A_HIT) {
       if (hitK) queued = true;
       if (!struck && actT > clipHit) {
@@ -58643,6 +58652,7 @@ struct Player {
   }
 
   void step(const Input &in, float dt) {
+    if (hero.dead || hero.busted) clearStreetKit(); else stepStreetKit(dt);
     clock += dt;
     sinceMode += dt;
     shake = damp(shake, 0, 5, dt);
@@ -59090,6 +59100,12 @@ struct Player {
       side({.010f,.142f},{.031f,.142f},{.055f,.166f},{.036f,.166f},y+sign*.006f,sun);
     }
     gun[WP_RPG].upload(m);
+    if (westWeaponPainter) for (int k = WP_GLIMMER; k < WP_N; ++k) {
+      Mesh prop;
+      MB art(&prop);
+      westWeaponPainter(art,k-WP_GLIMMER);
+      gun[k].upload(prop);
+    }
   }
   // The artist's two sockets are inside the actual rear handle and fore pad.
   // J_HA is a wrist, not a palm. Work from the very same curled-finger space
@@ -59151,7 +59167,8 @@ struct Player {
                                                                   // aim: where a gun points, else along the forearm. Police use it too
     int w = item & 15;
     if (w <= 0 || w >= WP_N) return;
-    if (!gun[w].n) makeGuns();
+    if (!gun[WP_BAT].n) makeGuns();
+    if (!gun[w].n) return;
     if(fitted) {
       R.inst(&gun[w],*fitted);
       if(item & 16) R.light(xform(*fitted,{handTip(w),0,w==WP_RPG?.142f:.108f}),vec3{3.8f,2.1f,.75f},3.6f);
@@ -60154,7 +60171,7 @@ void Police::hear() {
 }
 void Police::watch(float dt) {
   for (float &t : crimeT) t = std::max(0.f, t - dt);
-  armed = hero.weapon >= WP_PISTOL && player.aiming ? std::max(armed, 4.f) : std::max(0.f, armed - dt);
+  armed = StreetKit::classicRanged(hero.weapon) && player.aiming ? std::max(armed, 4.f) : std::max(0.f, armed - dt);
   fought = std::max(0.f, fought - dt);
   talkT -= dt;
   for (size_t i = 0; i < calls.size();)
@@ -66768,8 +66785,8 @@ inline void Traffic::drawSignals(MB &b, vec3 eye) {
 // ============================================================================
 
 struct Keys {
-  bool act = false, retry = false, ok = false;
-};  // E, T and Return, pressed since the last tick
+  bool act = false, retry = false, ok = false, kitCycle = false;
+};  // E, T, Return and L, pressed since the last tick
 static Keys gKeys;
 static float len2(vec3 a) { return dot(a, a); }
 static mat4 mScale(float k) {
@@ -67474,6 +67491,13 @@ struct Places {
   float shutter() const { return spray < 0 ? 0 : smooth(0, .7f, sprayT) - smooth(2.6f, 3.1f, sprayT); }
 
   // ---- everything that is walked into ----
+  int salKit = -1;  // temporarily selected stock at the existing bat counter
+  void stockItem(int w) {
+    if (!hero.has[w]) hero.weapon = w;
+    hero.has[w] = true;
+    hero.ammo[w] = std::min(400,hero.ammo[w]+StreetKit::catalog[w].refill);
+    snd.play(SX_RELOAD,.7f);
+  }
   void take(int kind) {
     switch (kind) {
       case PU_FOOD:
@@ -67493,12 +67517,7 @@ struct Places {
         break;
     }
     const int w = weaponPick(kind);
-    if (w) {
-      if (!hero.has[w]) hero.weapon = w;
-      hero.has[w] = true;
-      hero.ammo[w] = std::min(400, hero.ammo[w] + (w == WP_BAT ? 1 : w == WP_PISTOL ? 34 : w == WP_RPG ? 4 : w == WP_RIFLE ? 64 : 90));
-      snd.play(SX_RELOAD, .7f);
-    }
+    if (w) stockItem(w);
   }
   static const char *label(int kind) {
     static const char *n[] = {"Tape", "Hot dog", "Vest", "Bat", "Pistol", "Submachine gun", "Bribe", "Cash", "Switchback rifle", "Comet RPG"};
@@ -67524,6 +67543,9 @@ struct Places {
     for (int i = 0; i < PICK_N; i++)
       if (PICKS[i].price && near2(onLand(PICKS[i].p), hero.p, reach, 2.4f) && (buy < 0 || len2(PICKS[i].p - hero.p) < len2(PICKS[buy].p - hero.p)))
         buy = i;  // of the goods on a table only the nearest is offered
+    const bool kitCounter = up && !busy() && hero.mode==PM_FOOT && buy>=0 && PICKS[buy].kind==PU_BAT;
+    if (!kitCounter) salKit = -1;
+    else if (gKeys.kitCycle) { salKit = salKit>=WP_KITE ? -1 : salKit<0 ? WP_GLIMMER : salKit+1; snd.play(SX_CATCH,.36f); }
     for (int i = 0; i < PICK_N; i++) {
       back[i] = std::max(0.f, back[i] - dt);
       const Pick &q = PICKS[i];
@@ -67531,9 +67553,21 @@ struct Places {
       if (q.kind != PU_BRIBE || hero.heat > 0) gDash.blip(q.p, PICK_COL[q.kind], weaponPick(q.kind) ? BI_GUN : BI_DOT);
       if (!up || !near2(onLand(q.p), hero.p, reach, 2.4f)) continue;
       if (q.price) {
+        if (i == buy && kitCounter && salKit >= WP_GLIMMER) {
+          static constexpr long price[] = {20,35,45,45,55};
+          const auto &item = StreetKit::catalog[salKit];
+          const long amount = price[salKit-WP_GLIMMER];
+          if (gDash.tipT <= 0 || gDash.tip.compare(0,7,"That is"))
+            gDash.hint(fmt("[L] Next  [E] %s: %s (%d charges), $%ld",hero.has[salKit]?"Refill":"Buy",item.name,item.refill,amount),.20f);
+          if (gKeys.act) {
+            gKeys.act = false;
+            if (hero.ammo[salKit] < 400 && spend(amount)) { stockItem(salKit); back[i] = 1.f; }
+          }
+          continue;
+        }
         if (i == buy && (gDash.tipT <= 0 || gDash.tip.compare(0, 7, "That is")))
           gDash.hint(full(q.kind) ? std::string(label(q.kind)) + (q.kind == PU_FOOD ? ": you are not hungry" : ": you are wearing one")
-                                  : fmt("E: %s, $%ld", label(q.kind), q.price),
+                                  : fmt(kitCounter ? "[L] Arcade stock  [E] %s, $%ld" : "E: %s, $%ld", label(q.kind), q.price),
                      .2f);
         if (i == buy && gKeys.act && !full(q.kind) && spend(q.price)) {
           gKeys.act = false;
@@ -68631,6 +68665,7 @@ struct Missions {
     if (in.hit[K_T]) gKeys.retry = true;
     if (in.hit[K_OK] || in.hit[K_OLLIE] || in.hit[K_ENTER]) gKeys.ok = true;
     if (talking() || places.busy() || own) return true;
+    if (hero.mode==PM_FOOT && in.hit[K_SHOVE]) gKeys.kitCycle = true;
     // F takes the car the job needs, also when something else is parked closer
     if (in.hit[K_ENTER] && player.sinceMode > .2f && reach(pull)) {
       player.beginEnter(pull);
@@ -72713,7 +72748,10 @@ static const KeySheet &keySheet(int g) {
          {{"J", "Punch, swing, fire"},
           {"K", "Kick"},
           {"Q", "Aim, tap: next target"},
-          {"1 - 6", "Fists / bat / pistol / SMG / rifle / RPG"},
+          {"1 - 6", "Quick slots: fists, bat, pistol, SMG, rifle, Comet"},
+          {"I", "Hold Street Kit; mouse or A D, release to equip"},
+          {"LB", "Hold Street Kit; right stick, A equip, B cancel"},
+          {"L E", "At Sal\'s bat counter: cycle stock / buy or refill"},
           {"CLICK", "Left fires, right aims"}}},
         GAME}},
       {"SKATEBOARD",
@@ -72832,7 +72870,8 @@ struct Hud {
     y = (.5f - c.y / w * .5f) * ink.H;
     return true;
   }
-  static bool gun() { return hero.weapon >= WP_PISTOL; }
+  static bool gun() { return StreetKit::classicRanged(hero.weapon); }
+  #include "windows/street_kit_hud.inc"
   static int guide(int mode, int veh) {
     return mode == PM_PASSENGER ? GU_CAB : mode == PM_BOARD  ? GU_BOARD
            : mode == PM_CAR  ? GU_CAR
@@ -73084,10 +73123,9 @@ struct Hud {
       ink.shade(xr - 65, y, 66, 68, 13, 6, C(0, .45f));
       ink.box(xr - 64, y, 64, 64, 13, C(0xffffff));
       ink.box(xr - 60.5f, y + 3.5f, 57, 57, 10, C(Ink::CAB), C(0xf09a12), 2.2f, C(Ink::NIGHT));
-      static const int ic[WP_N] = {IC_FIST, IC_BAT, IC_PISTOL, IC_SMG, IC_RIFLE, IC_RPG};
-      ink.icon(ic[hero.weapon], xr - 32, y + 32, 43, C(Ink::NIGHT));
+      kitGlyph(hero.weapon, xr - 32, y + 32, 43, C(Ink::NIGHT));
     }
-    if (hero.weapon >= WP_PISTOL) {
+    if (StreetKit::charges(hero.weapon)) {
       int n = hero.ammo[hero.weapon];
       ink.text(FN_STEN, 23, xr - 3, y + 62, C(sandbox.unlimitedAmmo ? Ink::CAB : n > 0 ? 0xffffff : Ink::STOP), sandbox.unlimitedAmmo ? "INF" : fmt("%d", n), 1, ol(2.6f, Ink::NIGHT, 1));
     }
@@ -74090,7 +74128,7 @@ struct Hud {
       if (g == GU_FOOT && hero.weapon)
         for (size_t i = 0; i < row.size(); i++)
           if (!strcmp(row[i].d, "Punch")) {
-            row[i].d = gun() ? "Fire" : "Swing";
+            row[i].d = StreetKit::gadget(hero.weapon) ? "Use kit" : gun() ? "Fire" : "Swing";
             if (gun()) row.insert(row.begin() + (long)i + 1, {"Q", "Aim"});
             break;
           }
@@ -74846,6 +74884,21 @@ struct Chart {
     fx.ol = 1.8f;
     fx.drop = 1.2f;
     ink.icon(IC_ARROW, me.x, me.y, 17, Ink::C(0xffffff), fx, s.heading + e.a + PI / 2);
+    // Match the route destination, not arbitrary blips (taxi, search, shops).
+    const auto target = StreetKit::primaryMarker(gDash.goalOn,gDash.pinOn);
+    if (target != StreetKit::NO_MARKER) {
+      const bool goal = target == StreetKit::ACTIVE_GOAL;
+      const vec3 p = goal ? gDash.goal : gDash.pin;
+      const std::string text = StreetKit::distance(p.x-s.pos.x,p.z-s.pos.z);
+      if (!text.empty()) {
+        const float y = cy+r+16.f, w = ink.width(FN_DIN,15,text)+35.f;
+        const auto color = Ink::C(goal?0xffc531:0xff80b8);
+        ink.box(cx-w*.5f,y-9,w,18,5,Ink::C(0x151b27,.97f),{0,0,0,-1},1.f,Ink::C(0x6a6774,.65f));
+        if (goal) ink.disc(cx-w*.5f+12,y,3.8f,color);
+        else ink.icon(IC_PIN,cx-w*.5f+12,y-1,11,color);
+        ink.text(FN_DIN,15,cx+7,y,Ink::C(Ink::PAPER),text,0);
+      }
+    }
   }
 
   // ---- the big map ----
@@ -75250,7 +75303,7 @@ struct SaveOut {
   void row(const char *k, T *v, int n, double, double) {
     // Preserve the previous build's byte-identical normal checkpoint until a
     // new weapon actually has a reserve: a four-slot save is valid v1 data.
-    if (!strcmp(k,"ammo") && n == WP_N && v[WP_RIFLE] == 0 && v[WP_RPG] == 0) n = WP_SMG+1;
+    if (!strcmp(k,"ammo") && n == WP_N) n = StreetKit::reserveWidth(v,n);
     std::string o;
     for (int i = 0; i < n; i++) o += " " + say(v[i]);
     put(k, o);
@@ -75291,7 +75344,7 @@ struct SaveIn {
   template <class T>
   void row(const char *k, T *v, int n, double lo, double hi) {
     if (!mine(k)) return;
-    if (!strcmp(k,"ammo") && n == WP_N) v[WP_RIFLE]=v[WP_RPG]=0;
+    if (!strcmp(k,"ammo") && n == WP_N) std::fill(v,v+n,T{});
     double q;
     for (int i = 0; i < n && next(q); i++) v[i] = (T)std::max(lo, std::min(hi, q));
   }
@@ -75826,13 +75879,12 @@ struct Front {
   void runCheat(int id, int dir) {
     switch (id) {
       case CH_GUNS:
-        for (int k = 0; k < WP_N; ++k) hero.has[k] = true;
-        hero.ammo[WP_PISTOL] = std::max(hero.ammo[WP_PISTOL], 120);
-        hero.ammo[WP_SMG] = std::max(hero.ammo[WP_SMG], 300);
-        hero.ammo[WP_RIFLE] = std::max(hero.ammo[WP_RIFLE], 180);
-        hero.ammo[WP_RPG] = std::max(hero.ammo[WP_RPG], 12);
+        for (int k = 0; k < WP_N; ++k) {
+          hero.has[k] = true;
+          hero.ammo[k] = std::max(hero.ammo[k], StreetKit::catalog[k].grant);
+        }
         if (hero.weapon < WP_PISTOL) hero.weapon = WP_PISTOL;
-        cheatMsg = "Kit issued. On foot: 5 Switchback rifle, 6 Comet RPG."; break;
+        cheatMsg = "Kit issued. Hold I on foot; 1-6 keep their quick slots."; break;
       case CH_AMMO:
         sandbox.unlimitedAmmo = !sandbox.unlimitedAmmo;
         cheatMsg = sandbox.unlimitedAmmo ? "Infinite ammo on. Your reserve is kept intact." : "Infinite ammo off. Normal ammo consumption restored."; break;
@@ -76512,6 +76564,7 @@ struct Front {
     }
     if (tape) hud.tape(replay, dt);
     if (!play && !tape) draw(s, dt);
+    Hud::streetKitWheel(dt,play && streetKitWheelState.active);
     ink.flush();
   }
 };
@@ -76619,6 +76672,9 @@ SaveData Saves::take() const {
 }
 void Saves::apply(const SaveData &d) {
   if(cabRide.phase!=CabRide::OFF) cabRide.clear();  // transient taxi contracts are never persisted
+  streetKitWheelState = StreetKit::Wheel{};
+  player.clearStreetKit();
+  places.salKit = -1;
   Missions &M = missions;
   if (hero.mode == PM_ENTER) player.stopEnter();
   if (hero.veh >= 0) {
@@ -76909,8 +76965,11 @@ struct Game {
   // One 120 Hz step of the whole world.
   void tick(bool control) {
     Input none;
-    const bool taxiKey = control && mode==PLAY && cabRide.keys(in);
-    const Input &k = control && !taxiKey && !missions.keys(in) ? in : none;
+    control = control && !wheelSpent && !streetKitWheelState.active;
+    Input clean = in;
+    for (int k = 0; k < K_COUNT; ++k) if (wheelHeldBlock[k]) clean.hit[k] = clean.down[k] = false;
+    const bool taxiKey = control && mode==PLAY && cabRide.keys(clean);
+    const Input &k = control && !taxiKey && !missions.keys(clean) ? clean : none;
     static double clock = 0;
     if ((float)clock != gTime) clock = gTime;
     clock += DT;
@@ -77027,6 +77086,7 @@ struct Game {
     acc = 0;
     hud.t = 0;
   }
+  #include "windows/street_kit_controls.inc"
   // Keys that act on the game itself. Returns false when nothing below should see this frame's presses.
   void menu(float dt) {
     auto pressed = [&](Key k) {
@@ -77035,6 +77095,7 @@ struct Game {
       return h;
     };  // consumed here, so a frame without a sim tick cannot toggle twice
     front.apply(dt);
+    if (steerStreetKit()) return;
     if (mode == PLAY && pressed(K_CHEATS)) {
       mode = PAUSE;
       front.openPause();
@@ -77164,8 +77225,10 @@ struct Game {
       v.at = hero.p + vec3{0, 1.2f, 0};
       v.eye = v.at + vec3{-3, 1, 0};
     }
+    if (!kitEligible()) streetKitWheelState.active = false;
     if (mode == REPLAY || mode == PAUSE) memset(in.hit, 0, sizeof in.hit);
     in.any = false;
+    in.wheelPadConfirm = in.wheelPadCancel = false;
     in.mx = in.my = 0;
     if (mode != REPLAY) W.stream(mode == TITLE ? front.focus : hero.p, hero.v);
     return v;
