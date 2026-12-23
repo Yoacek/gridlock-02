@@ -14,7 +14,7 @@ if not exist "%OUT%\temp" mkdir "%OUT%\temp"
 set "TEMP=%OUT%\temp"
 set "TMP=%TEMP%"
 set "TMPDIR=%TEMP%"
-for %%G in (npc_reactions taxi occupant_fit street_compat door_transitions cast_reactions street_sound cast_sound hit_marks officer_falls civilian_falls traffic_roles traffic_budgets yellow_shift cab_cinema windows-frame-clock-test) do (
+for %%G in (west_flight npc_reactions taxi occupant_fit street_compat door_transitions cast_reactions street_sound cast_sound hit_marks officer_falls civilian_falls traffic_roles traffic_budgets yellow_shift cab_cinema windows-frame-clock-test) do (
   "%CXX%" -std=c++17 -O1 -Wno-narrowing -mconsole -Wl,--stack,16777216 -static "tests\gameplay\%%G.cpp" -o "%OUT%\%%G.exe" -lopengl32 -lgdiplus -lwinmm -lgdi32 -luser32
   if errorlevel 1 exit /b 1
   "%OUT%\%%G.exe"

@@ -1,5 +1,7 @@
 # GRIDLOCK gameplay checks
 
+`west_flight.cpp` checks both helicopter kinds, the light plane, physical boarding and exit, bank direction, clearance, replay poses, and the hands-off between the police pad and the original Air Four AI. The default headless course is independent of map art. Once the western map is present, also run `build-windows\gameplay-tests\west_flight.exe --airport` to test the three shipping stands, runway roll, landings and walkable exits against the actual near-tile solids. Neither mode opens a window or uses a save.
+
 `test-windows.cmd` builds and runs the traffic/taxi, pedestrian/car/police and vehicle-occupant fit regression fixtures using the same local LLVM-MinGW compiler as the Windows game. It creates a separate test profile under `build-windows/gameplay-tests` and does not open a window or read the player's save. These deterministic fixtures exercise the simulation; interactive Windows GPU tests were run separately.
 
 Parking and city geometry use the same gameplay code in `gridlock.cpp`; test near the waterfront and dense New Jersey lots as well as the spawn block. Verify a takeaway car retains its identity when its parking tile streams out. The in-game Tab controls include the taxi passenger keys.
