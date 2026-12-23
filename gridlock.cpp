@@ -3965,7 +3965,8 @@ static UI ui;
 static const int AV_N = 14, ST_LO = 33, ST_HI = 60;  // avenues 12..1 (index 0..13), streets by their number
 static const float AV_P = 176, ST_P = 76, AV_X0 = -440, CURB = .14f, WALK_AV = 5, WALK_ST = 5.5f;
 static const float WATER_Y = -2.2f, SHORE_W = -478, SHORE_E = 1908, NJ_SHORE = -1270, NJ_TOP = -1375, NJ_Y = 40, NJ_LOW = 2, RIVERBED = -9;
-static const float MAP_X0 = -1860, MAP_X1 = 1990, MAP_Z0 = -1410, MAP_Z1 = 1120;  // the player is turned back here
+#include "windows/west/world_sites.inc"
+static const float MAP_X0 = west::edge, MAP_X1 = 1990, MAP_Z0 = -1410, MAP_Z1 = 1120;  // the player is turned back here
 enum Av { A12, A11, A10, A9, A8, A7, A6, A5, AMAD, APARK, ALEX, A3, A2, A1 };
 static const char *AV_NAME[AV_N] = {"12 AV", "11 AV",      "10 AV",   "9 AV",         "8 AV", "7 AV", "AV OF THE AMERICAS",
                                     "5 AV",  "MADISON AV", "PARK AV", "LEXINGTON AV", "3 AV", "2 AV", "1 AV"};
@@ -4340,7 +4341,9 @@ static const NjLand &njLand() {
   static const NjLand l;
   return l;
 }
+#include "windows/west/world_land.inc"
 static float njY(float x, float z) {
+  if (x < west::seam) return west::ground(x,z);
   if (x > NJ_SHORE) return onFill(x, z) ? NJ_LOW : RIVERBED;
   if (x > -1308) return NJ_LOW;
   if (x > NjLand::CX0) return njLand().cliffY(x, z);
@@ -4359,7 +4362,7 @@ static float terrainY(float x, float z) {
   if (x >= SHORE_W && x <= SHORE_E) return inPark(x, z) ? parkHill(x, z) : 0;
   return x > SHORE_E ? RIVERBED : njY(x, z);
 }
-static inline bool terrainFlat(float x, float z) { return x >= SHORE_W && x <= SHORE_E ? !inPark(x, z) : x < NjLand::CX0 && !inPit(x, z); }
+static inline bool terrainFlat(float x, float z) { return x >= SHORE_W && x <= SHORE_E ? !inPark(x, z) : x >= west::seam && x < NjLand::CX0 && !inPit(x, z); }
 static vec3 terrainN(float x, float z) {
   if (terrainFlat(x, z)) return {0, 1, 0};
   const float e = .4f;
@@ -4372,16 +4375,16 @@ static inline float waterY(float x, float z) {
 // The walkable and drivable map ends at the public-works perimeter, not the horizon mesh.
 // Ordered with the playable side to the left. The park and the two Hudson shores do not share a rectangular limit.
 static constexpr vec2 CITY_LIMIT[] = {
-    {-1860, -1138}, {-853, -1138}, {-853, -1086}, {268, -1086}, {268, -1402}, {788, -1402},
-    {788, -1086}, {1952, -1086}, {1952, 1116}, {-853, 1116}, {-853, 1032}, {-1860, 1032}};
+    {west::edge, -1138}, {-853, -1138}, {-853, -1086}, {268, -1086}, {268, -1402}, {788, -1402},
+    {788, -1086}, {1952, -1086}, {1952, 1116}, {-853, 1116}, {-853, 1032}, {west::edge, 1032}};
 static constexpr int CITY_EDGE_COUNT = sizeof(CITY_LIMIT) / sizeof(*CITY_LIMIT);
 static bool inPlayableCity(vec3 p, float pad = 0) {
-  if (!(p.x > -1860 && p.x < 1952 && p.z > -1402 && p.z < 1116)) return false;
+  if (!(p.x > west::edge && p.x < 1952 && p.z > -1402 && p.z < 1116)) return false;
   const bool jersey = p.x < -853, park = p.x > 268 && p.x < 788;
   const float north = jersey ? -1138.f : park ? -1402.f : -1086.f, south = jersey ? 1032.f : 1116.f;
   if (!(p.z > north && p.z < south)) return false;
   if (pad <= 0) return true;
-  if (p.z > -1086 + pad && p.z < 1032 - pad && p.x > -1860 + pad && p.x < 1952 - pad) return true;
+  if (p.z > -1086 + pad && p.z < 1032 - pad && p.x > west::edge + pad && p.x < 1952 - pad) return true;
   const vec2 q{p.x, p.z};
   for (int i = 0; i < CITY_EDGE_COUNT; i++) {
     const vec2 a = CITY_LIMIT[i], d = CITY_LIMIT[(i + 1) % CITY_EDGE_COUNT] - a;
@@ -4576,7 +4579,7 @@ struct RoadMap {
   int grid[AV_N][ST_HI + 1], join = -1;  // join: where the ramps meet the bridge
   std::vector<std::vector<int>> bin;
   static constexpr float BIN = 48;
-  static const int BX = 82, BZ = 54;  // lanes hashed by where they pass
+  static const int BX = 124, BZ = 54;  // lanes hashed by where they pass
 
   static void seal(Lane &l) {
     l.d.assign(l.p.size(), 0);
@@ -5040,6 +5043,10 @@ struct RoadMap {
       int seq[5] = {top, e[0], e[1], e[2], end};
       for (int k = 0; k < 4; k++) addRoad("EAST RIVER DR", RK_STREET, {node[seq[k]].p, node[seq[k + 1]].p}, EDR_HW, two, two, 17.f, seq[k], seq[k + 1]);
     }
+    const int county[] = {nj[2][2], nj[2][9], addNode(west::roads()[0].p.back(),7,7,false),
+                          addNode(west::roads()[2].p.front(),7,7,false)};
+    for (auto &r : west::roads())
+      addRoad(r.name,RK_JERSEY,r.p,6,one,one,18,county[r.start],county[r.end]);
     connect();
     bin.assign(BX * BZ, {});
     for (int id = 0; id < (int)lane.size(); id++) {
@@ -8971,12 +8978,43 @@ struct Kit {
     m.cyl(c - vec3{0, r * .9f, 0} + d * .06f, c + d * .34f, .009f, .009f, 4, false);
     m.box(c + d * .34f, {.03f, .03f, .035f});
   }
+  // Probe the already emitted roof triangles, including setback penthouses. A lot's
+  // bounding box may overhang its actual roof at Broadway cuts and narrow tiers.
+  bool seatTank(vec3 &p,float scale) const {
+    float pad=1.22f*scale;
+    unsigned feet=0;
+    float deck=0;
+    for(size_t i=mesh.i.size();i>=3;i-=3) {
+      vec3 a=mesh.v[mesh.i[i-3]].p;
+      if(a.y<p.y-8 || a.y>p.y+.15f) continue;
+      vec3 b=mesh.v[mesh.i[i-2]].p,c=mesh.v[mesh.i[i-1]].p;
+      if(fabsf(b.y-a.y)>.01f || fabsf(c.y-a.y)>.01f ||
+         p.x+pad<std::min({a.x,b.x,c.x}) || p.x-pad>std::max({a.x,b.x,c.x}) ||
+         p.z+pad<std::min({a.z,b.z,c.z}) || p.z-pad>std::max({a.z,b.z,c.z})) continue;
+      if(cross(b-a,c-a).y<.01f) continue;
+      if(feet && fabsf(deck-a.y)>.06f) continue;
+      for(int k=0;k<4;k++) {
+        vec3 q{p.x+(k&1?pad:-pad),a.y,p.z+(k&2?pad:-pad)};
+        if(cross(b-a,q-a).y>=-.002f && cross(c-b,q-b).y>=-.002f && cross(a-c,q-c).y>=-.002f) {
+          feet|=1u<<k;
+          deck=a.y;
+        }
+      }
+      if(feet==15) {
+        p.y=deck-.015f;
+        return true;
+      }
+    }
+    return false;
+  }
   void waterTower(vec3 p, float s) {
+    if (!seatTank(p,s)) return;
     MB m = mb();
     m.X = mAt(p);
     m.st = S(0x23282a, M_METAL, .7f);
     for (int i = 0; i < 4; i++) {
       float a = PI / 4 + i * PI / 2;
+      m.box({cosf(a)*1.5f*s,.045f,sinf(a)*1.5f*s},{.18f,.07f,.18f});
       m.cyl({cosf(a) * 1.5f * s, 0, sinf(a) * 1.5f * s}, {cosf(a) * 1.3f * s, 3.4f * s, sinf(a) * 1.3f * s}, .09f, .09f, 6, false);
       float b = a + PI / 2;
       m.cyl({cosf(a) * 1.45f * s, .6f * s, sinf(a) * 1.45f * s}, {cosf(b) * 1.33f * s, 3.f * s, sinf(b) * 1.33f * s}, .04f, .04f, 5, false);
@@ -12428,6 +12466,7 @@ struct Kit {
     for (int i = 0; i < 7; i++) m.cyl({x + .3f, y - 1.6f + i * .36f, D - .1f}, {x + .7f, y - 1.6f + i * .36f, D - .1f}, .013f, .013f, 3, false);
   }
   void waterTankFar(vec3 p, float s) {
+    if (!seatTank(p,s)) return;
     MB m = mb();
     m.X = mAt(p);
     m.st = S(0x2a2c2c, M_METAL, .7f);
@@ -12509,7 +12548,8 @@ struct Kit {
     bool high = l.H > 38;
     float bx = high ? std::min(sx * .28f, 9.f) : 1.5f, bz = high ? std::min(sz * .28f, 7.f) : 1.3f, bh = high ? r.r(4, 7) : 2.6f;
     vec2 bp = high ? c : c + vec2{r.r(-.2f, .2f) * sx, r.r(-.2f, .2f) * sz};
-    if (on(bp, std::max(bx, bz) * .8f)) {
+    bool stairHead = on(bp, std::max(bx, bz) * .8f);
+    if (stairHead) {
       box(bp, bx, bz, bh, l.mat == M_CURTAIN ? S(l.wall, M_CORRUGATE, .7f) : wallOf(l, .92f));
       if (!farView) {
         m.st = S(0x4a4846, M_ROOF, .9f);
@@ -12524,6 +12564,7 @@ struct Kit {
     if (tank) {
       float s = l.floors > 12 ? 1.25f : 1.f;
       vec3 p = high ? vec3{bp.x + bx * .3f, y + bh, bp.y} : vec3{lerp(lo.x, hi.x, r.chance(.5f) ? .27f : .73f), y, lerp(lo.y, hi.y, r.r(.3f, .7f))};
+      if (high && !stairHead) p.y=y;
       if (on({p.x, p.z}, 1.7f)) {
         if (farView)
           waterTankFar(p, s);
@@ -18468,7 +18509,7 @@ struct Kit {
       if (style < 2 || style == 7) cornice(ts[0].p, ts[0].y1 - 1.0f, 1.4f, .7f, t);
       const Tier &q = ts.back();
       plant(q.p[0].x, q.p[1].x, q.p[2].y, q.p[0].y, q.y1, seed);
-      if (nr && style < 2) k.waterTower({lerp(x0, x1, .8f), q.y1, lerp(z0, z1, .3f)}, .9f);
+      if (nr && style < 2) k.waterTower({lerp(q.p[0].x, q.p[1].x, .72f), q.y1, lerp(q.p[2].y, q.p[0].y, .3f)}, .9f);
     }
 
     // ---- printed art: signs, reliefs, clocks, stained glass, flags. Two atlas pages ----
@@ -26430,6 +26471,7 @@ struct Kit {
       }
       m.st = S(0x3a6a8a, M_METAL, .4f, 0, .5f);
       m.cyl(p, p + vec3{0, 1.15f, 0}, .11f, .08f, 10, false);
+      m.cyl(p+vec3{0,1.10f,0},p+vec3{0,1.32f,0},.09f,.12f,10);
       m.X = mAt(p + vec3{0, 1.4f, 0}, 0);
       m.ball({0, 0, 0}, {.32f, .2f, .22f}, 14, 10);
       for (float s : {-.09f, .09f}) m.cyl({.2f, .03f, s}, {.38f, .04f, s}, .06f, .07f, 10);
@@ -26461,7 +26503,9 @@ struct Kit {
   }
 
   // ---- everything on one tile of the Jersey side ----
+#include "windows/west/world_county.inc"
   void jersey(const Rect &t, bool fine) {
+    if (t.x1 <= west::seam) return county(t,fine);
     const float Y = NJ_Y, HW = NJ_HW, xe = NjLand::CX0, ZN = NJ_ST[0] - HW, ZS = NJ_ST[9] + HW;
     bank(t, fine);
     lowBank(t, fine);
@@ -26512,6 +26556,7 @@ struct Kit {
         street_(t, {NJ_AV[i + 1] + HW, Y, NJ_ST[k]}, {NJ_AV[i] - HW, Y, NJ_ST[k]}, toll ? TOLL_HW : HW, {NJ_AV[i], NJ_AV[i + 1]}, fine);
       }
     }
+    street_(t, {-1960, Y, 400}, {NJ_AV[2] - HW, Y, 400}, HW, {NJ_AV[2]}, fine);
     street_(t, {-1960, Y, BR_Z}, {NJ_AV[2] - HW, Y, BR_Z}, 8, {NJ_AV[2]}, fine);
     street_(t, {NJ_AV[0] + HW, Y, BR_Z}, {BR_X2 + 1, Y, BR_Z}, BR_HW, {}, false);
     street_(t, {NJ_AV[0] + HW, Y, NJ_ST[8]}, {xe, Y, NJ_ST[8]}, HW, {}, false);
@@ -26554,7 +26599,7 @@ struct Kit {
                      : k == 1 ? NJ_ST[1]
                               : NJ_ST[k],
                      k == 1   ? BR_Z - 8
-                     : k == 8 ? ZS
+                     : k == 8 ? NJ_ST[9] - HW
                               : NJ_ST[k + 1]}});
       bk.push_back({3,
                     k,
@@ -27192,7 +27237,9 @@ struct Kit {
           m.quad({x, y, f}, {e, y, f}, {e, y, z}, {x, y, z});
         }
     };
-    q(-3400, -1960, -3000, 3000, NJ_Y);
+    q(-5600, -4060, -3000, 3000, NJ_Y);
+    q(-4060, -1960, -3000, -1500, NJ_Y);
+    q(-4060, -1960, 1200, 3000, NJ_Y);
     q(-1960, -1378, -3000, -1500, NJ_Y);
     q(-1960, -1378, 1200, 3000, NJ_Y);
     m.st = S(0x687a40, M_GRASS, .95f);
@@ -27208,14 +27255,14 @@ struct Kit {
         m.quad({x, 18, z + 26}, {x + 40, 2, z + 26}, {x + 40, 2, z}, {x, 18, z});
       }
     for (int i = 0; i < 150; i++) {
-      float x = r.r(-2700, -1990), z = r.r(-2400, 2400), h = r.r(8, 13), w = r.r(14, 30), d = r.r(12, 24);
+      float x = r.r(-4830, -4140), z = r.r(-2400, 2400), h = r.r(8, 13), w = r.r(14, 30), d = r.r(12, 24);
       if (r.chance(.12f)) h = r.r(24, 62);
       m.st = S(rgb(r.chance(.5f) ? 0x8a7a68 : 0x9a5a48) * r.r(.7f, 1.2f), M_FACADE, .9f, 0, r.i(8) / 8.f);
       m.bbox({x, NJ_Y, z}, {x + w, NJ_Y + h, z + d}, 4);
     }
     // the next towns: streets of gabled houses that thin out to the west, trees between them, and a wooded ridge behind
     for (int k = 0; k < 8; k++) {
-      float x = -1996 - k * 92.f;
+      float x = -4130 - k * 92.f;
       m.st = S(0x4c4c4e, M_ASPHALT, .95f);
       m.bbox({x - 4.5f, NJ_Y - 1, -2200}, {x + 4.5f, NJ_Y + .35f, 2200}, 4);
       for (float z = -2190; z < 2190; z += 14.5f)
@@ -27233,7 +27280,7 @@ struct Kit {
     const int RN = 60, RM = 5;
     auto hill = [](int i, int j) {
       float z = -3000 + 6000.f * i / RN, u = (float)j / RM;
-      return vec3{-2700 - 680 * u, NJ_Y - 1 + sinf(u * 2.5f) * (46 + 62 * landNoise(z * .0021f, 5.5f) + 16 * landNoise(z * .013f, 1.7f)), z};
+      return vec3{-4840 - 680 * u, NJ_Y - 1 + sinf(u * 2.5f) * (46 + 62 * landNoise(z * .0021f, 5.5f) + 16 * landNoise(z * .013f, 1.7f)), z};
     };
     const uint32_t v0 = (uint32_t)m.out->v.size();
     for (int i = 0; i <= RN; i++)
@@ -27260,12 +27307,12 @@ struct Kit {
     }
     // refinery to the south-west: tanks, columns, striped stacks
     for (int i = 0; i < 26; i++) {
-      float x = r.r(-2300, -2020), z = r.r(850, 1500), k = r.r(12, 26);
+      float x = r.r(-2300, -2020), z = r.r(1235, 1700), k = r.r(12, 26);
       m.st = S(rgb(0xd8d4c4) * r.r(.8f, 1.05f), M_PLAIN, .6f);
       m.cyl({x, NJ_Y, z}, {x, NJ_Y + r.r(9, 15), z}, k, k, 14);
     }
     for (int i = 0; i < 16; i++) {
-      float x = r.r(-2200, -2020), z = r.r(900, 1300), h = r.r(26, 70);
+      float x = r.r(-2200, -2020), z = r.r(1240, 1600), h = r.r(26, 70);
       m.st = S(0x8a9294, M_METAL, .5f);
       m.cyl({x, NJ_Y, z}, {x, NJ_Y + h, z}, 2.6f, 2.0f, 8);
       if (i % 4 == 0)
@@ -27567,6 +27614,12 @@ struct Kit {
     auto G = [&](int i, std::vector<std::pair<const char *, float>> l, const char *foot = nullptr, unsigned bg = 0x0c5a3a) {
       tGreen[i] = A.add(500, 180, [&](Paint &p) { highway(p, bg, l, foot); });
     };
+    G(15, {{"Bramble County",52},{"Cider Pike    17",42}}, "SCENIC LOOP");
+    G(10, {{"Kingfisher Field",50},{"Quarry Links",42}}, "NEXT LEFT");
+    G(11, {{"HILL FARM",54},{"CIDER & APPLES",42}}, "OPEN 7 DAYS",0x863426);
+    G(12, {{"TIN CAN ALLEY",54},{"5 PLATES   1 TOKEN",40}}, "ARCADE",0x6f3657);
+    G(13, {{"KINGFISHER",60},{"FLYING CLUB",44}}, "EST. 1947",0x253c5e);
+    G(14, {{"QUARRY LINKS",52},{"PUBLIC COURSE",38}}, "3 HOLES",0x255640);
     G(0, {{"HUDSON BRIDGE", 56}, {"New Jersey", 48}}, "ALL LANES");
     G(1, {{"10 Avenue", 56}, {"W 57 St  Midtown", 48}}, "SIGNAL AHEAD");
     G(2, {{"Palisade Heights", 54}, {"Jersey Turnpike", 50}}, "TOLL AHEAD");
@@ -27639,7 +27692,7 @@ struct Kit {
         p.text(t.s, t.font, z, t.w * .5f, y, t.fg, t.w * .92f);
         if (t.sub) p.text(t.sub, F_HELV, t.h * .2f, t.w * .5f, t.h * .2f, t.fg, t.w * .9f);
       });
-    G(9, {{"JERSEY TURNPIKE", 48}, {"Pay Toll Ahead   West  South", 34}}, "TRUCKS KEEP RIGHT");
+    G(9, {{"BRAMBLE COUNTY", 48}, {"Cider Pike    Scenic Loop", 34}}, "WEST  17");
     // the town's shop fronts and signs: name, second line, face, ground, letters, trim, script size
     struct B {
       int k;
@@ -27893,7 +27946,7 @@ struct Slots {
 
 struct World {
   static constexpr float GC = 8, PAD = 1.3f, NEAR_R = 150, DROP_R = 230, SWAP = .7f;
-  static const int GX = 512, GZ = 340;  // collision cells; NEAR_R: tiles closer than this are built in full, and dropped beyond DROP_R; SWAP: seconds in which
+  static const int GX = 764, GZ = 340;  // collision cells; NEAR_R: tiles closer than this are built in full, and dropped beyond DROP_R; SWAP: seconds in which
                                         // one look melts into the other
   std::vector<Solid> sol;
   std::vector<Rail> rails;
@@ -27913,7 +27966,7 @@ struct World {
   int live = 0;  // version changes whenever the loaded set does
 
   // ---- queries. Indices into sol, rails and props stay valid while their tile is loaded ----
-  static int cx(float x) { return std::max(0, std::min(GX - 1, (int)floorf((x + 2060) / GC))); }
+  static int cx(float x) { return std::max(0, std::min(GX - 1, (int)floorf((x + 4076) / GC))); }
   static int cz(float z) { return std::max(0, std::min(GZ - 1, (int)floorf((z + 1480) / GC))); }
   // Calls fn(index, solid) for every solid whose footprint may come within r of (x, z); fn returns true to stop.
   template <class F>
@@ -27960,7 +28013,8 @@ struct World {
   }
   // The highest surface at (x, z) that is not above yMax; the land itself when nothing stands there.
   Ground ground(float x, float z, float yMax) const {
-    Ground g{terrainY(x, z), terrainN(x, z), inPark(x, z) ? Kit::parkSurf(x, z) : terrainFlat(x, z) ? SF_ASPHALT : SF_DIRT, -1};
+    Ground g{terrainY(x, z), terrainN(x, z), x < west::seam ? (west::paved(x,z) ? SF_ASPHALT : SF_GRASS) :
+             inPark(x, z) ? Kit::parkSurf(x, z) : terrainFlat(x, z) ? SF_ASPHALT : SF_DIRT, -1};
     for (int i : cell[cz(z) * GX + cx(x)]) {
       const Solid &s = sol[i];
       float u, v;
@@ -28004,7 +28058,7 @@ struct World {
     stamp++;
     float hx = fabsf(d.x) > 1e-6f ? GC / fabsf(d.x) : 1e9f, hz = fabsf(d.z) > 1e-6f ? GC / fabsf(d.z) : 1e9f;
     int a = cx(o.x), b = cz(o.z);
-    float gx = (o.x + 2060) / GC, gz = (o.z + 1480) / GC, tx = d.x > 0 ? (floorf(gx) + 1 - gx) * hx : (gx - floorf(gx)) * hx,
+    float gx = (o.x + 4076) / GC, gz = (o.z + 1480) / GC, tx = d.x > 0 ? (floorf(gx) + 1 - gx) * hx : (gx - floorf(gx)) * hx,
           tz = d.z > 0 ? (floorf(gz) + 1 - gz) * hz : (gz - floorf(gz)) * hz, t = 0;
     for (int guard = 0; guard < 1200; guard++) {
       for (int i : cell[b * GX + a])
@@ -28120,6 +28174,9 @@ struct World {
     }
     for (int j = 0; j < 20; j++)
       for (int i = 0; i < 4; i++) addTile(TK_JERSEY, i, j, -1960 + 175.f * i, -1960 + 175.f * (i + 1), -1500 + 135.f * j, -1500 + 135.f * (j + 1));
+    for (int j = 0; j < 15; ++j)
+      for (int i = 0; i < 14; ++i)
+        addTile(TK_JERSEY, i+4, j, -4060+150.f*i, -3910+150.f*i, -1500+180.f*j, -1320+180.f*j);
     auto boundary = [&](vec2 a, vec2 b, int style) {
       const int n = std::max(1, (int)ceilf(len(b - a) / 66.f));
       for (int i = 0; i < n; i++) {
@@ -50178,7 +50235,7 @@ struct WalkNet {
   std::vector<Node> node;
   std::vector<Link> link;
   static constexpr float CELL = 40;
-  static const int CX = 100, CZ = 66;
+  static const int CX = 150, CZ = 66;
   std::vector<std::vector<int>> cell;
   struct Corner {
     int n;
@@ -73331,6 +73388,7 @@ struct Hud {
       askT = .25f;
       distNew = districtAt(s.pos);
       streetNew = address(gMap.nameAt(s.pos), s.pos);
+      if (s.pos.x < west::seam && streetNew.empty()) streetNew = "BRAMBLE COUNTY";
       if (distNew == DS_PARK || streetNew == DS_NAME[distNew]) streetNew.clear();
       if (distNew != dist || streetNew != street)
         newT += .25f;
@@ -73362,7 +73420,7 @@ struct Hud {
       const float up = b > .01f ? 1.f : 0.f;
       lift = a < .3f ? up : damp(lift, up, 16, dt);
       y -= 32 * lift;
-      std::string n = DS_NAME[dist];
+      std::string n = s.pos.x < west::seam ? "BRAMBLE COUNTY" : DS_NAME[dist];
       Fx f = ol(2.8f, Ink::NIGHT, 2);
       f.track = .02f;
       Ink::Turn r(ink, 30, y, -.03f);
@@ -74493,6 +74551,17 @@ struct Chart {
           }
         }
       }
+    rect(-FAR,-FAR,west::seam,FAR,C(0x384937));
+    for(auto q:west::drives) band({{q.x,q.y},{q.z,q.w}},3.6f,.7f,C(0x938469));
+    rect(-3560,384,-2760,416,C(0x948e80));
+    rect(-3480,293,-3320,357,C(0x76746c));
+    rect(-2290,-639,-2270,-601,C(0x5094ab));
+    rect(-3071,-617,-3049,-587,C(0xb3835a));
+    for(int i=0;i<3;i++) {
+      auto a=west::tees[i], b=west::cups[i];
+      band({{a.x,a.z},{b.x,b.z}},10,1,C(0x577a44));
+      disc(b.x,b.z,13,C(0x7d9958));
+    }
     rect(PIT_X0, PIT_Z0, PIT_X1, PIT_Z1, C(0x6a5c42));
     rect(PIT_X0 + 18, PIT_Z0 + 18, PIT_X1 - 18, PIT_Z1 - 18, C(SAND));
     {
@@ -74628,6 +74697,8 @@ struct Chart {
              {"HELIPORT", {-522, 946}, 1},           {"GREEN PIER", {-566, 191}, 1},          {"FERRIES", {-510, 495}, 1},
              {"QUARRY MOTOCROSS", {-1696, 606}, 0},  {"EXPORT TERMINAL", {-1208, 585}, 0},    {"CLIFF ROAD", {-1352, 110}, 1},
              {"MARINA", {-1222, -399}, 1},           {"COFFEE WORKS", {-1240, -165}, 1},      {"TANK FARM", {-1291, 830}, 1},
+             {"CIDER COURT", {-2280,-582}, 0}, {"QUARRY LINKS", {-2520,-503}, 0}, {"TIN CAN ALLEY", {-3060,-542}, 0},
+             {"KINGFISHER FIELD", {-3110,365}, 0}, {"OLD FAIRGROUNDS", {-3500,-160}, 1}, {"HUDSON LOOKOUT", {-1390,-535}, 1},
              {"SLANT TOWER", mid(ALEX, 53), 1}};
     for (int law = 0; law < 2; law++) {
       std::vector<const void *> seen;
@@ -74638,6 +74709,11 @@ struct Chart {
         fixed.push_back({r.p, law ? 0x3d7bffu : 0xf4f1e8u, law ? BI_PRECINCT : BI_HOSPITAL, false, r.name});
       }
     }
+    fixed.push_back({west::tennis,0x82e6a8,BI_JOB,false,"CIDER COURT"});
+    fixed.push_back({west::tees[0],0x82e6a8,BI_JOB,false,"QUARRY LINKS"});
+    fixed.push_back({west::range,0xffac65,BI_JOB,false,"TIN CAN ALLEY"});
+    fixed.push_back({west::aircraft[1],0x97d7ff,BI_CAR,false,"KINGFISHER FIELD"});
+    fixed.push_back({{-1389.6f,40.2f,-564},0xe3c579,BI_JOB,false,"HUDSON LOOKOUT"});
     fixed.push_back({{-33, 0, -1}, 0x62d884, BI_SKATE, false, "THE SKATE BLOCK"});
   }
 
@@ -75056,7 +75132,7 @@ struct Chart {
     static const D ds[] = {
         {"HELL'S KITCHEN", {-60, -330}}, {"THEATER DISTRICT", {440, -228}}, {"GARMENT DISTRICT", {330, 720}},    {"MIDTOWN", {790, 114}},
         {"MIDTOWN EAST", {1300, -420}},  {"TURTLE BAY", {1580, 114}},       {"PALISADE HEIGHTS", {-1600, -520}}, {"HUDSON PIERS", {-420, 560}},
-        {"MURRAY HILL", {1320, 800}}};
+        {"BRAMBLE COUNTY", {-3080, -70}}, {"MURRAY HILL", {1320, 800}}};
     for (auto &d : ds) name(FN_MARK, clampf(24 * sqrtf(k / .5f), 17, 38), d.p, Ink::C(0xffffff, .80f), d.n, 0, .06f, 5);
     for (float z : {k < .55f ? 40.f : -330.f, 560.f})
       if (k >= .55f || z < 100) name(FN_DIN, 27, {-900, z}, Ink::C(0x7fb4c9, .9f), "HUDSON RIVER", -PI / 2, .30f, 4);
@@ -75149,7 +75225,7 @@ struct Chart {
       ink.text(FN_STEN, 46, 36, 48, Ink::C(Ink::NIGHT), "THE MAP", -1);
     }
     const char *st = gMap.nameAt(w3);
-    std::string here = DS_NAME[districtAt(w3)];
+    std::string here = w3.x < west::seam ? "BRAMBLE COUNTY" : DS_NAME[districtAt(w3)];
     if (*st) here += std::string("   ") + st;
     Ink::Fx sh;
     sh.ol = 1.6f;
