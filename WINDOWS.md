@@ -22,6 +22,8 @@ Listen to the portrait on the meter: the record collector dislikes hard braking,
 
 **Traffic and pursuit:** A routine cab drop-off is calm. Under stress most civilian motorists stay at the wheel, though a few may abandon a stopped car. Cruisers divide between following and blocking; if you drive away after officers dismount, they can board their original car again. These changes do not give searching units your hidden position.
 
+**Five-star traffic:** Police reinforcements have their own vehicle reserve. The ordinary streets keep the same traffic and parking capacity; five stars can dispatch up to twelve pursuing units where roads and visibility allow, plus spare reserve space for stops and roadblocks. Fresh police units do not remove civilian cars to make room. Traffic still responds to sirens and blocked lanes, and police still retire once they leave the area.
+
 **Window timing:** The Windows host uses the current display's refresh rate for presentation timing instead of assuming 60 Hz. This does not change your chosen 3D resolution, guarantee a particular FPS, or alter the fixed-rate driving physics.
 
 **City limits and parked cars:** Marked construction barriers, fences and river markers separate the playable streets from background scenery. Parking lots and driveways now use the same enterable vehicle system as curbside parking. Walk up to a parked car and press **F** to drive it.

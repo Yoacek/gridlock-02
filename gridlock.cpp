@@ -31290,7 +31290,7 @@ struct VehCtl {
 };  // thr -1..1 (negative reverses), steer -1..1 (positive turns right), lean -1..1 forward/back on two wheels
 enum DriverKind { DR_NONE = -1, DR_PLAYER = 0, DR_CIVIL = 1, DR_COP = 2, DR_RACER = 3, DR_GANG = 4 };
 struct Vehicle {  // PARKED and RAIL cars turn into SIM ones when something hits them, and a driverless SIM car that has come to rest goes back to PARKED
-  bool on = false;
+  bool on = false, lawPool = false;
   int kind = 0, id = 0;
   VehMode mode = VM_PARKED;
   uint32_t gen = 0;
@@ -31356,7 +31356,9 @@ struct Vehicle {  // PARKED and RAIL cars turn into SIM ones when something hits
   float speed() const { return dot(v, fwd()); }
   vec3 cg() const { return at({0, s().cgY, 0}); }
 };
-static const int VEH_MAX = 72, PED_HERO = 1000;  // PED_HERO: `who` of an EV_PED_HIT that struck the player; anyone else is an index into Snap::npc
+// Physical indices can be either kind: a patrol can join the pursuit in-place, without changing its identity.
+static const int VEH_STREET_MAX = 72, VEH_LAW_MAX = 18, VEH_MAX = VEH_STREET_MAX + VEH_LAW_MAX,
+                 PED_HERO = 1000;  // PED_HERO: `who` of an EV_PED_HIT that struck the player; anyone else is an index into Snap::npc
 
 // What the replay needs to redraw a vehicle.
 struct VehS {
@@ -35231,11 +35233,20 @@ struct Garage {
     for (int i = 0; i < VEH_MAX; i++) v[i].id = i;
     carArt.init();
   }
-  int spawn(int kind, vec3 p, float yaw, VehMode m = VM_PARKED, vec3 col = {-1, 0, 0}) {  // returns the index, or -1 when the pool is full
-    for (int i = 0; i < VEH_MAX; i++)
+  int available(bool law = false) const {
+    int left = law ? VEH_LAW_MAX : VEH_STREET_MAX;
+    for (const auto &c : v) left -= c.on && c.lawPool == law;
+    return left;
+  }
+  int spawn(int kind, vec3 p, float yaw, VehMode m = VM_PARKED, vec3 col = {-1, 0, 0}, bool law = false) {
+    if (available(law) <= 0) return -1;
+    // Keep ordinary allocations low as before, and use the extension first for new units.
+    for (int k = 0; k < VEH_MAX; k++) {
+      const int i = law ? (VEH_STREET_MAX + k) % VEH_MAX : k;
       if (!v[i].on) {
         Vehicle n;
         n.on = true;
+        n.lawPool = law;
         n.id = i;
         n.kind = kind;
         n.gen = ++gens;
@@ -35247,6 +35258,7 @@ struct Garage {
         v[i] = n;
         return i;
       }
+    }
     return -1;
   }
   void remove(int i) {
@@ -54540,8 +54552,8 @@ struct Traffic {
   void release(int car);
   bool adopt(int car, bool steer = false);
   bool fetch(int car);
-  void sweep(vec3 p, float R);  // adopt: takes over a car with its driver, steer: also one that stands askew; fetch: somebody on foot takes what stands about;
-                                // sweep: nobody within R of p any more, for places nobody can see
+  void sweep(vec3 p, float R);  // for scripted scenes only; live dispatch checks for clearance instead
+  bool hasFarTraffic(vec3 p, float R) const;
   int count(int *moving = nullptr) const {
     int n = 0, m = 0;
     for (auto &a : ag)
@@ -54645,7 +54657,7 @@ struct Chopper {
   float yaw = 0, hp = 1, rotor = 0, t = 0, think = 0, fire = 3;
 };
 struct Police {
-  static const int UNITS = 14, STRIPS = 4;
+  static const int GANG_UNITS = 14, UNITS = GANG_UNITS + VEH_LAW_MAX, STRIPS = 4;
   Actor a[LAW_N];
   Squad u[UNITS];
   Ragdoll rag[RAG_ALL - RAG_N];
@@ -54739,13 +54751,14 @@ struct Police {
   bool lineFree(vec3 o, vec3 to, int self);
   vec3 outOfCars(vec3 p, float r);
   vec3 mark(bool tyre = false);
-  int unit(int kind, vec3 p, float yaw, int crew, int task);
+  int squadSlot(bool law) const;
+  int unit(int kind, vec3 p, float yaw, int crew, int task, bool law = true);
   void drive(int i, float dt);
   void getOut(int i);
   void dispatch(float dt);
   bool spot(float r0, float r1, int side, vec3 &p, float &yaw);
   bool adopt();
-  int room();
+  int room() const { return cars.available(true); }
   void barricade(float left);
   void crooks();
   void answer(vec3 p);
@@ -60077,7 +60090,8 @@ void Police::clear() {
       u[i].task = Squad::LEAVE;
       u[i].t = 0;
       u[i].pilot.reset();
-      if (cars.v[u[i].car].on) cars.v[u[i].car].siren = false;
+      Vehicle &c = cars.v[u[i].car];
+      if (c.on && c.gen == u[i].gen) c.siren = false;
     }
   for (auto &n : a)
     if (n.on && n.role != AR_THUG) {
@@ -60224,23 +60238,29 @@ void Police::watch(float dt) {
 }
 
 // ---- cars ----
-int Police::unit(int kind, vec3 p, float yaw, int crew, int task) {
-  int i = 0;
-  while (i < UNITS && u[i].on) i++;
-  if (i == UNITS) return -1;
+int Police::squadSlot(bool law) const {
+  for (int i = law ? GANG_UNITS : 0, end = law ? UNITS : GANG_UNITS; i < end; i++)
+    if (!u[i].on) return i;
+  return -1;
+}
+int Police::unit(int kind, vec3 p, float yaw, int crew, int task, bool law) {
+  int i = squadSlot(law);
+  if (i < 0 || cars.available(law) <= 0) return -1;
   if (kind == VK_VAN)
     while (((cars.gens + 1) * 2654435761u) >> 17 & 3) cars.gens++;  // a plain van without a plumber's name on it
-  int c = cars.spawn(kind, p, yaw, task == Squad::BLOCK ? VM_PARKED : VM_SIM, kind == VK_POLICE ? vec3{-1, 0, 0} : vec3{.016f, .018f, .024f});
+  int c = cars.spawn(kind, p, yaw, task == Squad::BLOCK ? VM_PARKED : VM_SIM,
+                     kind == VK_POLICE ? vec3{-1, 0, 0} : vec3{.016f, .018f, .024f}, law);
   if (c < 0) return -1;
   Vehicle &v = cars.v[c];
-  v.driver = DR_COP;
+  v.driver = law ? DR_COP : DR_GANG;
   v.mission = true;
   v.engine = true;
-  v.siren = task != Squad::PATROL;
+  v.siren = law && task != Squad::PATROL;
   if (task != Squad::BLOCK) v.v = v.fwd() * 11;
   for (float &w : v.wv) w = 11 / v.s().wheelR;
   Squad n;
   n.on = true;
+  n.law = law;
   n.car = c;
   n.gen = v.gen;
   n.crew = crew;
@@ -60252,9 +60272,8 @@ int Police::unit(int kind, vec3 p, float yaw, int crew, int task) {
   return i;
 }
 int Police::gang(int kind, vec3 p, float yaw, int crew, int weapon) {
-  int i = unit(kind, p, yaw, crew, Squad::CHASE);
+  int i = unit(kind, p, yaw, crew, Squad::CHASE, false);
   if (i < 0) return -1;
-  u[i].law = false;
   u[i].weapon = weapon;
   Vehicle &c = cars.v[u[i].car];
   c.driver = DR_GANG;
@@ -60264,22 +60283,20 @@ int Police::gang(int kind, vec3 p, float yaw, int crew, int weapon) {
   return u[i].car;
 }
 void Police::enlist(int car, int crew) {
-  for (auto &q : u)
-    if (!q.on) {
-      Squad n;
-      n.on = true;
-      n.law = false;
-      n.boots = true;
-      n.car = car;
-      n.gen = cars.v[car].gen;
-      n.crew = crew;
-      n.weapon = WP_FISTS;
-      n.fire = 9;
-      q = n;
-      cars.v[car].driver = DR_GANG;
-      for(int seat=0;seat<4;seat++) cars.v[car].wornSeat[seat]=seat<crew?(int16_t)gWardrobe.put(bootLook(r)):(int16_t)-2;
-      return;
-    }
+  const int i = squadSlot(false);
+  if (i < 0) return;
+  Squad n;
+  n.on = true;
+  n.law = false;
+  n.boots = true;
+  n.car = car;
+  n.gen = cars.v[car].gen;
+  n.crew = crew;
+  n.weapon = WP_FISTS;
+  n.fire = 9;
+  u[i] = n;
+  cars.v[car].driver = DR_GANG;
+  for(int seat=0;seat<4;seat++) cars.v[car].wornSeat[seat]=seat<crew?(int16_t)gWardrobe.put(bootLook(r)):(int16_t)-2;
 }
 void Police::callOff() {
   for (auto &q : u)
@@ -60298,28 +60315,6 @@ void Police::callOff() {
       n.job = Actor::FLEE;
       n.unit = -1;
     }
-}
-// Makes room in the pool of vehicles: the farthest one nobody would miss goes.
-int Police::room() {
-  int n = 0, b = -1;
-  float bd = 60;
-  for (auto &c : cars.v) {
-    if (!c.on) {
-      n++;
-      continue;
-    }
-    if (c.mission || c.driver == DR_PLAYER || c.id == hero.veh || c.stolen) continue;
-    float d = len(c.p - hero.p);
-    if (d > bd && ::unseen(c.p, 60)) {
-      bd = d;
-      b = c.id;
-    }
-  }
-  if (n < 4 && b >= 0) {
-    cars.remove(b);
-    n++;
-  }
-  return n;
 }
 // A place on the road between r0 and r1 metres from the player that he cannot see. side: 1 on the way he is going, -1 behind him and heading the same way, 0
 // anywhere.
@@ -60349,27 +60344,25 @@ bool Police::spot(float r0, float r1, int side, vec3 &p, float &yaw) {
   }
   return false;
 }
-bool Police::adopt() {  // a cruiser on its rounds joins in
+bool Police::adopt() {  // a cruiser on its rounds joins in, with its identity and crew intact
+  const int i = squadSlot(true);
+  if (i < 0 || !room()) return false;
   for (auto &c : cars.v)
-    if (c.on && c.kind == VK_POLICE && c.mode == VM_RAIL && !c.mission && len(c.p - (unseen < 1.2f ? hero.p : last)) < 130) {
-      bool mine = false;
-      for (auto &q : u) mine |= q.on && q.car == c.id;
-      if (mine) continue;
-      for (auto &q : u)
-        if (!q.on) {
-          Squad n;
-          n.on = true;
-          n.car = c.id;
-          n.gen = c.gen;
-          n.task = Squad::CHASE;
-          n.fire = 2;
-          q = n;
-          c.mode = VM_SIM;
-          c.driver = DR_COP;
-          c.mission = true;
-          c.siren = true;
-          return true;
-        }
+    if (c.on && c.kind == VK_POLICE && c.mode == VM_RAIL && !c.lawPool && !c.mission && !c.stolen &&
+        c.driver == DR_COP && !c.driverDisabled() && len(c.p - (unseen < 1.2f ? hero.p : last)) < 130) {
+      traffic.release(c.id);  // remove the ordinary controller before registering the new squad
+      Squad n;
+      n.on = true;
+      n.car = c.id;
+      n.gen = c.gen;
+      n.task = Squad::CHASE;
+      n.fire = 2;
+      u[i] = n;
+      c.lawPool = true;
+      c.mode = VM_SIM;
+      c.mission = true;
+      c.siren = true;
+      return true;
     }
   return false;
 }
@@ -60771,12 +60764,11 @@ void Police::barricade(float left) {
   const float lo = split ? 1.5f : -q.hw, W_ = q.hw - lo;
   for (float o = lo + 1; o < q.hw; o += 1.5f)
     if (!::unseen(p + rt * o, 75)) return;  // all of it out of his sight, not only the middle
-  for (auto &c : cars.v)
-    if (c.on && len(c.p - p) < 11 + W_ * .3f) {
-      if (c.mission || c.driver == DR_PLAYER || !::unseen(c.p, 60)) return;
-      cars.remove(c.id);
-    }
-  traffic.sweep(p, 11 + W_ * .3f);
+  // A roadblock can wait or choose another site; it cannot clear room by deleting a motorist.
+  const float clearance = 11 + W_ * .3f;
+  for (const auto &c : cars.v)
+    if (c.on && len(c.p - p) < clearance) return;
+  if (traffic.hasFarTraffic(p, clearance)) return;
   const float gap = W_ > 13 ? 4.6f : 3.4f, at = lo + (r.chance(.5f) ? .22f : .78f) * W_;
   std::vector<float> x;
   for (float o = at - gap * .5f - 2.5f; o > lo + .9f; o -= 5.5f) x.push_back(o);
@@ -60829,14 +60821,13 @@ void Police::barricade(float left) {
 void Police::crooks() {
   vec3 p;
   float yaw;
-  if (room() < 6 || !spot(80, 135, 0, p, yaw)) return;
+  if (cars.available() < 6 || !room() || !spot(80, 135, 0, p, yaw)) return;
   vec3 f = yawDir(yaw), b = p - f * 17.f;
   if (cars.nearest(b, 5) >= 0 || !tileReady(b) || !::unseen(b, 60)) return;
   static const int K[] = {VK_MUSCLE, VK_SEDAN, VK_SPORT, VK_VAN};
-  int i = unit(K[r.i(4)], p, yaw, 2, Squad::CROOK);
+  int i = unit(K[r.i(4)], p, yaw, 2, Squad::CROOK, false);
   if (i < 0) return;
   Squad &m = u[i];
-  m.law = false;
   Vehicle &c = cars.v[m.car];
   c.siren = false;
   c.driver = DR_GANG;
@@ -60861,8 +60852,8 @@ void Police::answer(vec3 p) {
   float yaw;
   if (n < 0 && adopt())
     for (int i = 0; i < UNITS; i++)
-      if (u[i].on && u[i].task == Squad::CHASE && u[i].foe < 0) n = i;
-  if (n < 0 && room() > 3 && spot(80, 150, 0, q, yaw)) n = unit(VK_POLICE, q, yaw, 2, Squad::ANSWER);
+      if (u[i].on && u[i].law && u[i].task == Squad::CHASE && u[i].foe < 0) n = i;
+  if (n < 0 && room() && spot(80, 150, 0, q, yaw)) n = unit(VK_POLICE, q, yaw, 2, Squad::ANSWER);
   if (n < 0) {
     answerT = 3;
     life.calls.push_back({p, gTime - 5});
@@ -60928,7 +60919,9 @@ void Police::dispatch(float dt) {
   }
   if (st == 0) return;
   blockT -= dt * (unseen < 1.5f);
-  static const int cars_[] = {0, 1, 2, 3, 4, 7}, suvs[] = {0, 0, 0, 0, 1, 2}, vans[] = {0, 0, 0, 0, 0, 2};
+  // 12 five-star pursuers leave six reserve places for blocks, wrecks or units on their way out.
+  // Existing offscreen spawn and distance/visibility retirement still bound which units simulate nearby.
+  static const int cars_[] = {0, 1, 2, 3, 4, 12}, suvs[] = {0, 0, 0, 0, 1, 2}, vans[] = {0, 0, 0, 0, 0, 2};
   int n = unseen > 5 ? std::max(0, cars_[st] - 3) : 0, big = 0, van = 0;
   for (auto &q : u)
     if (q.on && q.law && q.task == Squad::CHASE) {
@@ -60943,7 +60936,7 @@ void Police::dispatch(float dt) {
       float yaw;
       if (adopt())
         spawnT = 1.5f;
-      else if (room() > 1) {
+      else if (room()) {
         const float hv = hero.riding() ? len(hero.v) : 0;
         const int side = hv < 8 || unseen > 1.2f ? 0 : quick > 0 && r.chance(.5f) ? -1 : 1;
         if (!spot(side < 0 ? 44 : 75, side < 0 ? 95 : 145, side, p, yaw)) return;
@@ -62003,8 +61996,7 @@ struct Lots {
   void step(vec3 c) {
     if (spot.empty()) init();
     if (tick++ % 30) return;
-    int n = 0;
-    for (auto &v : cars.v) n += v.on;
+    int n = VEH_STREET_MAX - cars.available();
     for (size_t i = 0; i < spot.size(); i++) {
       const Spot &s = spot[i];
       Held &h = held[i];
@@ -62021,7 +62013,7 @@ struct Lots {
         }
       } else if (h.gone) {
         if (d > 320) h.gone = false;
-      } else if (vec3 p; d < 125 && n < VEH_MAX - 12 && place(s, p)) {
+      } else if (vec3 p; d < 125 && n < VEH_STREET_MAX - 12 && place(s, p)) {
         h.car = cars.spawn(s.kind, p, s.yaw);
         if (h.car >= 0) {
           h.gen = cars.v[h.car].gen;
@@ -64942,6 +64934,11 @@ inline void Traffic::sweep(vec3 p, float R) {
   for (auto &a : ag)
     if (a.on && len(a.p - p) < R) drop(a);
 }
+inline bool Traffic::hasFarTraffic(vec3 p, float R) const {
+  for (const auto &a : ag)
+    if (a.on && a.car < 0 && len(a.p - p) < R) return true;
+  return false;
+}
 
 // The player has been moved: start again around the new place, with queues at the lights as if it had always been there.
 inline void Traffic::reset(vec3 c) {
@@ -65018,10 +65015,10 @@ inline void Traffic::coverage(vec3 c) {
 inline void Traffic::refill(vec3 c) {
   // jam: share of drivers who have been standing for long without a red light. The more it is, the fewer come and the sooner those out of sight leave, so that
   // a full junction clears again. Every lane has its own share, but lanes that a green light has just emptied would draw in more and more cars, so there is a
-  // limit for all of them together too. A chase empties the streets: people hear it coming
+  // limit for all of them together too. Wanted level does not change traffic's population budget.
   coverage(c);
   if (act.empty()) return;
-  const float few = ease * (1 - .6f * sat(jam * 8 - .1f)) * (hero.heat > 2 ? .38f : hero.heat > 1 ? .55f : 1.f), soon = 1 + 2.5f * sat(jam * 8 - .1f);
+  const float few = ease * (1 - .6f * sat(jam * 8 - .1f)), soon = 1 + 2.5f * sat(jam * 8 - .1f);
   float all = 0;
   for (auto &q : act) all += q.want * gMap.lane[q.lane].len;
   all = (all * 1.2f + 60) * few;
@@ -65044,7 +65041,7 @@ inline void Traffic::refill(vec3 c) {
   if (!clean) return;
   const float w = a.wait * soon;
   jam += ((a.wait > 12) - jam) * .0015f;
-  if (d > GONE || (d > (hero.heat > 1 ? 60 : 110) && ord.size() > all * 1.06f && !seen(a.p)) || (d > 120 && w > 10 && !seen(a.p)) ||
+  if (d > GONE || (d > 110 && ord.size() > all * 1.06f && !seen(a.p)) || (d > 120 && w > 10 && !seen(a.p)) ||
       (d > 60 && a.slow > 48 && !seen(a.p)) || (d > 90 && w > 22 && !seen(a.p)) || (d > 45 && w > 45 && !seen(a.p)) ||
       (d > 170 && gMap.lane[a.plan[0]].link == false && hi[a.plan[0]] - lo[a.plan[0]] > 3 + 26 * gMap.lane[a.plan[0]].len * .01f && !seen(a.p)))
     drop(a);
@@ -65192,8 +65189,8 @@ inline void Traffic::step(float dt, vec3 c) {
 // The nearest drivers hold slots in `cars`. Either side of the border looks the same, so this may happen in plain sight.
 inline void Traffic::promote(vec3 c) {
   int other = 0;
-  for (auto &v : cars.v) other += v.on && !slot[v.id];
-  const int room = std::max(0, VEH_MAX - KEEP - other);
+  for (const auto &v : cars.v) other += v.on && !v.lawPool && !slot[v.id];
+  const int room = std::max(0, VEH_STREET_MAX - KEEP - other);
   const int most = std::max(0, room - std::min(room, std::max(parkClose, std::min(kerb, room / 3))));
   const vec3 q = c + flat(hero.v) * .7f;
   static std::vector<std::pair<float, int>> o;
@@ -65235,12 +65232,11 @@ inline void Traffic::promote(vec3 c) {
     a.car = -1;
   }
   left = most;
+  int free_ = cars.available();
   for (auto &e : o) {
     if (left-- <= 0 || e.first >= 1e4f) break;
     Agent &a = ag[e.second];
     if (a.car >= 0) continue;
-    int free_ = 0;
-    for (auto &v : cars.v) free_ += !v.on;
     if (free_ <= KEEP) break;
     if (a.at != tick) {
       move(e.second, (tick - a.at) * DT);
@@ -65248,6 +65244,7 @@ inline void Traffic::promote(vec3 c) {
     }
     int i = cars.spawn(a.kind, a.p, atan2f(a.dir.z, a.dir.x), VM_RAIL, a.col);
     if (i < 0) break;
+    --free_;
     Vehicle &v = cars.v[i];
     v.gen = a.gen;
     for(int q=0;q<4;q++)v.wornSeat[q]=a.keptSeat[q]; v.clearedSeats=a.keptClear;
@@ -65270,14 +65267,14 @@ inline void Traffic::parked(vec3 c) {
           if (len(flat(spot[i].p - c)) < 262) near_.push_back(i);
   }
   int other = 0, moving = 0;
-  for (auto &v : cars.v)
-    if (v.on) {
+  for (const auto &v : cars.v)
+    if (v.on && !v.lawPool) {
       if (!slot[v.id])
         other++;
       else if (slot[v.id] < PARKED)
         moving++;
     }
-  const int room = std::max(0, VEH_MAX - KEEP - other);
+  const int room = std::max(0, VEH_STREET_MAX - KEEP - other);
   parkClose = 0;
   const vec3 q = c + flat(hero.v) * .5f;
   static std::vector<std::pair<float, int>> o;
@@ -65311,7 +65308,7 @@ inline void Traffic::parked(vec3 c) {
     }
     float d = len(k.p - q);
     for (auto &v : cars.v)
-      if (v.on && v.mode == VM_SIM && v.id != hero.veh && dot(v.v, v.v) > 9) d = std::min(d, len(k.p - v.p - v.v * .4f) + 8);
+      if (v.on && !v.lawPool && v.mode == VM_SIM && v.id != hero.veh && dot(v.v, v.v) > 9) d = std::min(d, len(k.p - v.p - v.v * .4f) + 8);
     if (k.car >= 0) d *= .85f;
     if (d < 70 || k.car >= 0) o.push_back({d, i});
   }
@@ -65330,12 +65327,10 @@ inline void Traffic::parked(vec3 c) {
   }
   int awake = 0;
   for (const auto &e : o) awake += spot[e.second].car >= 0;
-  for (size_t e = 0; e < o.size() && awake < most; e++) {
+  int free_ = cars.available();
+  for (size_t e = 0; e < o.size() && awake < most && free_ > KEEP; e++) {
     Spot &k = spot[o[e].second];
     if (k.car >= 0 || o[e].first >= 70) continue;
-    int free_ = 0;
-    for (auto &v : cars.v) free_ += !v.on;
-    if (free_ <= KEEP) break;
     const vec3 p = k.p, f = yawDir(k.yaw), r{-f.z, 0, f.x}, h = VEH[k.kind].half;
     const vec3 ph = hero.p - p;
     bool taken = !hero.riding() && fabsf(ph.y) < 2 && fabsf(dot(ph, f)) < h.x + .28f && fabsf(dot(ph, r)) < h.z + .28f;
@@ -65358,9 +65353,15 @@ inline void Traffic::parked(vec3 c) {
     cars.v[i].locked = k.locked;
     k.car = i;
     slot[i] = PARKED + o[e].second;
+    --free_;
     awake++;
   }
-  // what was ours once and stands about: taken away when nobody can see it any more
+  // Wrecks from one pool may not put eviction pressure on the other.
+  int strayCount[2] = {};
+  for (const auto &x : stray) {
+    const auto &v = cars.v[x.car];
+    if (v.on && v.gen == x.gen) ++strayCount[v.lawPool];
+  }
   for (size_t i = 0; i < stray.size();) {
     Vehicle &v = cars.v[stray[i].car];
     if (!v.on || v.gen != stray[i].gen) {
@@ -65374,13 +65375,15 @@ inline void Traffic::parked(vec3 c) {
       continue;
     }
     const float d = len(flat(v.p - c)), t = gTime - stray[i].t;
+    const bool law = v.lawPool;
     if (v.driver == DR_NONE && !v.stolen && !v.wrecked && t > 14 && d < 120 && hero.heat <= 0 && dot(v.v, v.v) < .1f && v.health > .35f &&
         (v.s().cls != VC_CAR || v.up().y > .6f) && len(v.p - hero.p) > 4 && fetch(v.id)) {
+      --strayCount[law];
       stray[i] = stray.back();
       stray.pop_back();
       continue;
     }
-    const bool own = v.stolen && !v.wrecked, many = stray.size() > (own ? 14u : v.wrecked ? 4u : 8u);
+    const bool own = v.stolen && !v.wrecked, many = strayCount[v.lawPool] > (own ? 14 : v.wrecked ? 4 : 8);
     if ((v.driver <= DR_CIVIL || v.driverDisabled()) &&
         ((own ? d > 260 && t > 90 : d > 110 && t > 6) || (many && (own ? d > 110 : d > 22) &&
                                                           t > (own         ? 90
@@ -65388,6 +65391,7 @@ inline void Traffic::parked(vec3 c) {
                                                                            : 40))) &&
         !seen(v.p)) {
       cars.remove(stray[i].car);
+      --strayCount[law];
       stray[i] = stray.back();
       stray.pop_back();
       continue;
@@ -66525,6 +66529,7 @@ inline bool Traffic::rejoin(Agent &a,bool rolling) {
 }
 inline bool Traffic::adopt(int car, bool steer) {
   if (car < 0 || !cars.v[car].on || cars.v[car].driver < DR_CIVIL || slot[car]) return false;
+  if (cars.v[car].lawPool && cars.available() <= KEEP) return false;
   for (auto &a : ag)
     if (!a.on) {
       Vehicle &c = cars.v[car];
@@ -66549,6 +66554,7 @@ inline bool Traffic::adopt(int car, bool steer) {
         a.dir = norm(flat(c.fwd()));
         if (c.mode != VM_SIM) c.mode = VM_SIM;
       }
+      c.lawPool = false;
       slot[car] = a.gen;
       return true;
     }
@@ -66557,7 +66563,7 @@ inline bool Traffic::adopt(int car, bool steer) {
 // An abandoned car or motorcycle stands in the way: whoever walks closest goes there, gets in and drives on.
 inline bool Traffic::fetch(int car) {
   Vehicle &v = cars.v[car];
-  if(gTime<v.boardingUntil || v.driver!=DR_NONE) return false;
+  if(gTime<v.boardingUntil || v.driver!=DR_NONE || (v.lawPool && cars.available() <= KEEP)) return false;
   const vec3 to=doorFoot(v,0);
   int b = -1;
   float bd = 26;
@@ -68512,7 +68518,7 @@ struct Missions {
       int far = -1;
       float fd = 60;
       for (auto &c : cars.v)
-        if (c.on && !c.mission && c.id != hero.veh && c.driver != DR_COP) {
+        if (c.on && !c.lawPool && !c.mission && c.id != hero.veh && c.driver != DR_COP) {
           float d = len(c.p - hero.p);
           if (d > fd) {
             fd = d;
@@ -76869,7 +76875,7 @@ struct Game {
         had[c.id] = c.gen;
         continue;
       }
-      if (had[c.id] != c.gen) continue;
+      if (had[c.id] != c.gen && !c.lawPool) continue;
       c.mission = false;
       if (c.driver == DR_PLAYER) c.driver = DR_NONE;
       if (c.driver > DR_PLAYER && !c.driverDisabled()) {
