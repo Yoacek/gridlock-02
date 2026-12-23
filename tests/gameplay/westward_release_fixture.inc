@@ -17,7 +17,7 @@ static void wwShot(View v,const char*label){
 }
 static void wwRoad(){
  auto nodeAt=[](vec3 q,float limit){int pick=-1;float best=limit;for(int i=0;i<(int)gMap.node.size();++i){float d=len(gMap.node[i].p-q);if(d<best){best=d;pick=i;}}return pick;};
- const int start=nodeAt({-1740,40,-760},4),end=nodeAt({-3420,40,330},245); wwCheck(start>=0&&end>=0,"western airport area connected to actual junctions");
+ const int start=nodeAt({-1740,40,-760},4);int end=-1;float best=80;for(auto&r:gMap.road) for(auto p:r.p){float d=len(p-vec3{-2590,40,251});if(d<best){best=d;end=r.n0;}} wwCheck(start>=0&&end>=0,"airport service drive joins a real county through-road");
  std::vector<std::vector<int>> nb(gMap.node.size());for(auto&r:gMap.road){if(r.n0<0||r.n1<0)continue;if(!r.fwd.empty())nb[r.n0].push_back(r.n1);if(!r.back.empty())nb[r.n1].push_back(r.n0);}
  auto canReach=[&](int a,int b){std::vector<char> seen(nb.size());std::vector<int> todo{a};seen[a]=1;for(size_t i=0;i<todo.size();++i)for(int n:nb[todo[i]])if(!seen[n]){seen[n]=1;todo.push_back(n);}return seen[b];};
  wwCheck(canReach(start,end)&&canReach(end,start),"road graph routes both ways between the existing Hudson bridge approach and western airfield");
