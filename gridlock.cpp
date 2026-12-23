@@ -77395,9 +77395,11 @@ struct Game {
     Kit::westLive(b, v.eye);
     const bool countyScene=mode==PLAY && (westAct.stage==WestActivity::PLAY || westAct.stage==WestActivity::FINAL);
     if(countyScene && westDrawActivity)westDrawActivity(b,westActivityVisuals());
-    if(!countyScene)player.draw(b, s, v);
-    if ((s.flags & SNF_BOARD) && (s.mode == PM_BOARD || (len(s.boardP - v.eye) > .62f && len(v.eye - s.sk.j[J_HEAD]) > .42f)))
-      R.inst(&life.boardMesh, mTrans(s.boardP) * mQuat(s.boardQ));
+    if(!countyScene){ // The county renderer owns the actor as well as anything carried on the street.
+      player.draw(b, s, v);
+      if ((s.flags & SNF_BOARD) && (s.mode == PM_BOARD || (len(s.boardP - v.eye) > .62f && len(v.eye - s.sk.j[J_HEAD]) > .42f)))
+        R.inst(&life.boardMesh, mTrans(s.boardP) * mQuat(s.boardQ));
+    }
     life.draw(b, s, v);
     drawDoorTrips(b,s,v);
     police.draw(b, s, v);
