@@ -67,7 +67,7 @@ static void westActivityArtistDraw(MB &m,const WestActivityVisual &v) {
     bool live=v.targetVisible[i];
     if(!live) p.y-=.78f;
     m.st=S(0x303744,M_METAL);
-    m.cyl(p-up*(live?1.26f:.45f),p,.075f,.075f,6);
+    m.cyl(p-up*(live?1.26f:.45f)-vec3{0,0,.115f},p-vec3{0,0,.115f},.075f,.075f,6);
     auto disc=[&](float r,unsigned color,float lift,float glow) {
       m.st=S(color,glow?M_GLOW:M_PAINT,.6f,glow);
       m.cyl(p+vec3{0,0,lift-.062f},p+vec3{0,0,lift},r,r,22);

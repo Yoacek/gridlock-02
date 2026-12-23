@@ -51,7 +51,7 @@ static void westTruck(int k,int lod,CarModel &o) {
     o.pivot[VP_DOOR_FL+i]={1.02f,y+1,z};
     box(door,{.286f,y+.865f,z},{.742f,.35f,.047f},paint,.03f);
     box(door,{-.267f,y+1.106f,z+.057f*a},{.12f,.023f,.019f},steel);
-    box(door,{.29f,y+.96f,z+.055f*a},{.738f,.049f,.009f},decal);
+    box(door,{.29f,y+.96f,z+.065f*a},{.738f,.049f,.009f},decal);
     box(door,{.97f,y+1.296f,z+.105f*a},{.10f,.078f,.135f},trim,.04f);
     body({-.49f,y+1.52f,z*.93f},{.118f,.39f,.075f},paint);
     rod(o.body,{1.09f,y+1.16f,z*.98f},{.737f,y+1.88f,z*.878f},.069f,paint);
@@ -61,7 +61,7 @@ static void westTruck(int k,int lod,CarModel &o) {
     body({.20f,y+.767f,a*.43f},{.29f,.08f,.30f},trim,.055f);
     body({-.096f,y+1.068f,a*.43f},{.075f,.33f,.278f},trim,.07f);
     body({-1.62f,y+.97f,z*.938f},{L-1.68f,.273f,.095f},paint,.045f);
-    body({-1.62f,y+.96f,z+.048f*a},{L-1.7f,.049f,.009f},decal);
+    body({-1.62f,y+.96f,z+.057f*a},{L-1.7f,.049f,.009f},decal);
     body({-1.64f,y+1.244f,z*.925f},{L-1.73f,.025f,.096f},steel);
     body({s.axR,y+.8f,z*.71f},{.51f,.12f,.18f},trim,.065f);
     rod(o.body,{-.7f,y+.406f,z*1.04f},{.98f,y+.406f,z*1.04f},.055f,steel);
@@ -92,7 +92,7 @@ static void westTruck(int k,int lod,CarModel &o) {
     if(big) {
       rod(o.body,{-.86f,y+1.19f,a*.8f},{-.86f,y+2.12f,a*.8f},.073f,steel);
       rod(o.body,{-2.15f,y+1.18f,a*.8f},{-.86f,y+2.12f,a*.8f},.065f,steel);
-      for(int j=0;j<3;++j) body({.29f,y+.89f-j*.12f,z+.06f*a},{.40f-j*.095f,.028f,.01f},decal);
+      for(int j=0;j<3;++j) body({.29f,y+.89f-j*.12f,z+.076f*a},{.40f-j*.095f,.028f,.01f},decal);
     }
   }
   if(big){

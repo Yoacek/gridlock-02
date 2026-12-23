@@ -27623,7 +27623,7 @@ struct Kit {
     G(15, {{"Bramble County",52},{"Cider Pike    17",42}}, "SCENIC LOOP");
     G(10, {{"Kingfisher Field",50},{"Quarry Links",42}}, "NEXT LEFT");
     G(11, {{"HILL FARM",54},{"CIDER & APPLES",42}}, "OPEN 7 DAYS",0x863426);
-    G(12, {{"TIN CAN ALLEY",54},{"5 PLATES   1 TOKEN",40}}, "ARCADE",0x6f3657);
+    G(12, {{"TIN CAN ALLEY",54},{"5 PLATES  /  FREE PLAY",36}}, "ARCADE",0x6f3657);
     G(13, {{"KINGFISHER",60},{"FLYING CLUB",44}}, "EST. 1947",0x253c5e);
     G(14, {{"QUARRY LINKS",52},{"PUBLIC COURSE",38}}, "3 HOLES",0x255640);
     G(0, {{"HUDSON BRIDGE", 56}, {"New Jersey", 48}}, "ALL LANES");
@@ -73414,6 +73414,7 @@ struct Hud {
   }
 
   // ---- where you are, and what you got into ----
+  bool countyLabel = false;
   int dist = -1, distNew = -1;
   std::string street, streetNew;
   float distT = 9, streetT = 9, newT = 0, askT = 0, lift = 0;
@@ -73427,8 +73428,17 @@ struct Hud {
     if (askT <= 0) {
       askT = .25f;
       distNew = districtAt(s.pos);
+      if (countyLabel!=(s.pos.x<west::seam)) {countyLabel=!countyLabel;distT=0;}
       streetNew = address(gMap.nameAt(s.pos), s.pos);
-      if (s.pos.x < west::seam && streetNew.empty()) streetNew = "BRAMBLE COUNTY";
+      if (s.pos.x < west::seam && streetNew.empty()) {
+        auto near=[&](vec3 p,float d){return len(flat(p-s.pos))<d;};
+        if(near(west::court,37)) streetNew="CIDER COURT";
+        else if(near(west::pickup,73)) streetNew="HILL FARM";
+        else if(near(west::range,56)) streetNew="TIN CAN ALLEY";
+        else if(near(west::monster,42)) streetNew="OLD FAIRGROUNDS";
+        else if(near({-2520,40,-496},125)) streetNew="QUARRY LINKS";
+        else if(west::segment(s.pos.x,s.pos.z,{-3560,400,-2760,400})<131) streetNew="KINGFISHER FIELD";
+      }
       if (distNew == DS_PARK || streetNew == DS_NAME[distNew]) streetNew.clear();
       if (distNew != dist || streetNew != street)
         newT += .25f;
@@ -74596,10 +74606,29 @@ struct Chart {
           }
         }
       }
-    rect(-FAR,-FAR,west::seam,FAR,C(0x384937));
+    // Fields, orchard rows and woodland shaped by the same relief as the windscreen view.
+    rect(-FAR,-FAR,west::seam,FAR,C(0x2a3832));
+    rect(west::edge,-1138,west::seam,1032,C(0x394b38));
+    for(float x=west::edge+25;x<west::seam-24;x+=50)
+      for(float z=-1112;z<1009;z+=50) {
+        float h=west::ground(x,z)-NJ_Y;
+        if(h>13) disc(x,z,28,C(h>34?0x293f31:0x314533),26);
+      }
+    for(vec4 f:{vec4{-3400,-390,-2940,-22},vec4{-2450,-242,-2100,180},vec4{-3500,763,-3140,900}}) {
+      rect(f.x,f.y,f.z,f.w,C(0x5b5539));
+      for(float x=f.x+6;x<f.z-12;x+=28) rect(x,f.y+4,x+11,f.w-4,C(0x6d603f));
+    }
+    rect(-2230,-724,-2175,-592,C(0x465b36));
+    for(int i=0;i<5;i++) for(int j=0;j<12;j++) disc(-2222+i*9,-714+j*10,3.8f,C(0x253d2d));
+    rect(-2265,-680,-2235,-660,C(0x984f3c));
+    for(float x:{-2278.f,-2290.f}) disc(x,-669,5,C(0xb7b5a7));
+    rect(-3525,-209,-3495,-195,C(0x806854));
+    rect(-3419,266,-3375,290,C(0xa05d49));
     for(auto q:west::drives) band({{q.x,q.y},{q.z,q.w}},3.6f,.7f,C(0x938469));
     rect(-3560,384,-2760,416,C(0x948e80));
     rect(-3480,293,-3320,357,C(0x76746c));
+    for(float x=-3540;x<-2760;x+=50) rect(x,398,x+24,402,C(0xd9d3be));
+    for(float x:{-3420.f,-3370.f}) disc(x,330,11,C(0x525253));
     rect(-2290,-639,-2270,-601,C(0x5094ab));
     rect(-3071,-617,-3049,-587,C(0xb3835a));
     for(int i=0;i<3;i++) {
@@ -74742,8 +74771,8 @@ struct Chart {
              {"HELIPORT", {-522, 946}, 1},           {"GREEN PIER", {-566, 191}, 1},          {"FERRIES", {-510, 495}, 1},
              {"QUARRY MOTOCROSS", {-1696, 606}, 0},  {"EXPORT TERMINAL", {-1208, 585}, 0},    {"CLIFF ROAD", {-1352, 110}, 1},
              {"MARINA", {-1222, -399}, 1},           {"COFFEE WORKS", {-1240, -165}, 1},      {"TANK FARM", {-1291, 830}, 1},
-             {"CIDER COURT", {-2280,-582}, 0}, {"QUARRY LINKS", {-2520,-503}, 0}, {"TIN CAN ALLEY", {-3060,-542}, 0},
-             {"KINGFISHER FIELD", {-3110,365}, 0}, {"OLD FAIRGROUNDS", {-3500,-160}, 1}, {"HUDSON LOOKOUT", {-1390,-535}, 1},
+             {"CIDER COURT", {-2260,-528}, 0}, {"QUARRY LINKS", {-2520,-503}, 0}, {"TIN CAN ALLEY", {-3060,-500}, 0},
+             {"KINGFISHER FIELD", {-3110,365}, 0}, {"OLD FAIRGROUNDS", {-3500,-128}, 0}, {"HUDSON LOOKOUT", {-1390,-535}, 1},
              {"SLANT TOWER", mid(ALEX, 53), 1}};
     for (int law = 0; law < 2; law++) {
       std::vector<const void *> seen;
@@ -74861,6 +74890,15 @@ struct Chart {
       wayT = 0;
       wayAsk = to;
       job = std::async(std::launch::async, [from, to, head] {
+        auto a=west::driveway(from), b=west::driveway(to);
+        if(!a.empty() || !b.empty()) {
+          auto path=gMap.route(a.empty()?from:a.front(),b.empty()?to:b.front(),head);
+          if(!path.empty()) {
+            path.insert(path.begin(),a.rbegin(),a.rend());
+            path.insert(path.end(),b.begin(),b.end());
+            return path;
+          }
+        }
         auto w = gMap.route(from, to, head);
         if (!w.empty()) return w;
         vec3 q = to;
