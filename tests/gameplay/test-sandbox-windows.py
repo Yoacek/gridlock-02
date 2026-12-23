@@ -25,6 +25,8 @@ def main():
     os.environ["LOCALAPPDATA"] = str(profile.parent)
     (profile / "graphics.txt").write_text("world_resolution native\n", encoding="ascii")
     shutil.copytree(root / "windows", job / "windows")
+    if (root / "west").is_dir():
+        shutil.copytree(root / "west", job / "west")
     (job / "gridlock.cpp").write_text("#include <fstream>\n" + (root / "gridlock.cpp").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
     shutil.copyfile(root / "tests/gameplay/sandbox_fixture.inc", job / "windows/sandbox_fixture.inc")
     w = job / "windows/window.inc"
