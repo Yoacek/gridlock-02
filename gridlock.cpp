@@ -21,7 +21,7 @@
 //    SPACE ........... jump, handbrake, ollie, hop   SHIFT ... sprint, manual, wheelie
 //    J K L U I O N M . tricks on board, BMX and motorcycle
 //    J or left click . punch, swing, fire            Q or right click ... aim
-//    1 2 3 4 ......... fists, bat, pistol, SMG       X ....... crouch
+//    1 to 6 .......... fists, bat, pistol, SMG, Switchback rifle, Comet RPG       X ....... crouch
 //    E ............... talk, buy, answer the phone, grab a bumper on the board
 //    Z ............... cinematic replay of the last trick, stunt or crash
 //    H horn, siren     B radio, music     V look back     C camera     R back on the wheels
@@ -34,10 +34,11 @@
 //    replays - pickups - jobs - screens and saved progress - game loop and window
 // ============================================================================
 
-#ifndef __APPLE__
+#if defined(_WIN32)
+#include "windows/platform.hpp"
+#elif !defined(__APPLE__)
 #error "This build targets macOS (Cocoa + OpenGL + Core Audio through the system frameworks)."
-#endif
-
+#else
 #define GL_SILENCE_DEPRECATION
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -55,6 +56,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -71,6 +73,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -378,11 +381,14 @@ enum Key {
   K_3,
   K_4,
   K_5,
+  K_6,
   K_OK,
   K_FIRE,
   K_AIM,
+  K_CHEATS,  // F2 opens the sandbox panel; never a gameplay action
+  K_CAB_CINEMA,  // Y: an opt-in back-seat view, only while an NPC is actually driving our fare
   K_COUNT
-};  // F G H E Q X V T 1-5 RETURN, left mouse (or ctrl), right mouse
+};  // F G H E Q X V T 1-6 RETURN, left mouse (or ctrl), right mouse
 struct Input {
   bool down[K_COUNT] = {}, hit[K_COUNT] = {}, rel[K_COUNT] = {};
   bool any = false;
@@ -707,6 +713,7 @@ float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return f
 vec2 h22(vec2 p){vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));q+=dot(q,q.yzx+33.33);return fract((q.xx+q.yz)*q.zy);}
 float nsl(vec2 p,float l){return textureLod(uNoise,p,l).r;}
 float lum(vec3 c){return dot(c,vec3(.25,.66,.09));}
+vec3 unitOr(vec3 v,vec3 fallback){ float d=dot(v,v); return d>1e-20&&d<1e30?v*inversesqrt(d):fallback; }
 float toSun(vec3 d){ return dot(normalize(d.xz+1e-5),normalize(uSky.xz+1e-5))*.5+.5; }      // 1 towards the sun's side of the horizon, 0 away from it
 vec3 hazeCol(vec3 d){ float az=toSun(d); return mix(uPal[7].rgb,uPal[6].rgb,az*az*az); }
 vec3 skyCol(vec3 d){
@@ -737,7 +744,7 @@ void lamps(vec3 p,vec3 n,vec3 v,float rough,float wrap,inout vec3 dif,inout vec3
     vec4 A=texelFetch(uLDat,ivec2(0,i),0); vec3 L=A.xyz-p; float d2=dot(L,L),w=1.-d2*A.w; if(w<=0.) continue; vec4 B=texelFetch(uLDat,ivec2(1,i),0); L*=inversesqrt(d2+1e-4);
     float at=w*w/(1.+d2*A.w*7.),gz=.22,hi=24.; if(B.w>0.){ vec4 D=texelFetch(uLDat,ivec2(2,i),0); float c=clamp((-dot(L,D.xyz)-B.w)/(1.-B.w),0.,1.); at*=D.w>.5?c*c*(1.8-.8*c)*mix(1.,.16,smoothstep(-.015,.07,-L.y)):smoothstep(0.,.45,c); if(D.w>.5){ gz=.12; hi=7.; at*=min(1.,.2+d2*.02)*mix(.36,1.,abs(n.y)); } } if(at<.002) continue;      // a headlight is brightest in its middle, fades out sideways and is cut off above the lamp, so that it lights the road and not the faces
     float nl=dot(n,L); if(B.w>0.) nl=mix(nl,1.,gz*step(0.,nl)); dif+=B.rgb*(at*max((nl+wrap)/(1.+wrap),0.));
-    if(rough<.8){ vec3 H=normalize(L+v); float nh=clamp(dot(n,H),0.,1.),dd=nh*nh*(a2-1.)+1.; spe+=B.rgb*(at*min(a2/(dd*dd),hi)*.25*clamp(nl,0.,1.)*(.04+.96*pow(1.-clamp(dot(v,H),0.,1.),5.))); } }
+    if(rough<.8){ vec3 H=unitOr(L+v,vec3(0.)); float nh=clamp(dot(n,H),0.,1.),dd=nh*nh*(a2-1.)+1.; spe+=B.rgb*(at*min(a2/(dd*dd),hi)*.25*clamp(nl,0.,1.)*(.04+.96*pow(1.-clamp(dot(v,H),0.,1.),5.))); } }
 }
 // The city's street lamps beyond the reach of real lights: pools along the kerbs, seen from afar as strings of orange. x: strength at p
 float lampGlow(vec3 p){ float d=length(p.xz-uCam.xz),f=smoothstep(120.,175.,d); if(f<=0.||uNight<=.01) return 0.; vec2 q=p.xz; float in_=step(-478.,q.x)*step(q.x,1908.),lo=in_>0.?p.y:q.x<-1370.?p.y-40.:p.y-2.; f*=mix(.14,1.,in_); float r=(.55+.45*cos(q.x*.2417))*(.55+.45*cos(q.y*.2417)); return f*uNight*exp(-max(lo-1.,0.)*.13)*mix(.45,.35+r,exp(-d*.0018)); }
@@ -825,7 +832,24 @@ const bool hi=false;
 const bool hi=true;
 #endif
 #define ENV(d,r) envAt(d,r,vP.y)
-vec4 out_(vec3 c,float a){ c=min(c,vec3(48.)); return vec4(fogged(c.r+c.g+c.b<150.?c:vec3(0.),vP),a); }      // what leaves the shader: neither a glint near infinity nor a sliver of a triangle with no direction may get into the smaller copies of the picture
+vec4 out_(vec3 c,float a){
+  // Test before clamping: min() may replace a NaN on some drivers, and three clamped channels never sum to 150.
+  if(any(isnan(c))||any(isinf(c))) c=vec3(0.);
+  if(isnan(a)||isinf(a)) a=0.;
+  return vec4(fogged(clamp(c,vec3(0.),vec3(48.)),vP),clamp(a,0.,1.));
+}
+#if defined(P_WALL)||defined(P_RICH)||defined(P_PANE)
+vec3 glassSun(vec3 N,vec3 V,vec3 R,vec3 tint,float sh,float power,float gain){
+  // Keep the existing lobe and night look, but let daylight's reflected sun obey the glass angle.
+  // Limit only the bright tail, before bloom spreads it; scale RGB together to keep the tint.
+  float day=smoothstep(-.026,.03,uSky.y),nv=clamp(dot(N,V),0.,1.);
+  float F=.04+.96*pow(1.-nv,5.);
+  float facing=smoothstep(0.,.05,dot(N,uSun));
+  vec3 c=uSunCol*tint*(pow(clamp(dot(R,uSun),0.,1.),power)*sh*gain*mix(1.,F*facing,day));
+  float peak=max(c.r,max(c.g,c.b));
+  return c/(1.+day*.45*max(peak-1.,0.));
+}
+#endif
 float ns(vec2 p){return texture(uNoise,p).r;}
 
 float shadowTap(vec3 t,float c,mat2 R){
@@ -842,7 +866,7 @@ float shadowAt(vec3 p,vec3 n){                     // four cascades, each fading
 }
 vec3 bump(vec3 n,float h,float k){                 // perturb a normal from a scalar height, using screen derivatives
   vec3 dx=dFdx(vP),dy=dFdy(vP); vec3 r1=cross(dy,n),r2=cross(n,dx); float det=dot(dx,r1);
-  vec3 g=sign(det)*(dFdx(h)*r1+dFdy(h)*r2); return normalize(abs(det)*n-g*k);
+  vec3 g=sign(det)*(dFdx(h)*r1+dFdy(h)*r2); return unitOr(abs(det)*n-g*k,n);
 }
 // Repeating line of half width w (in periods) that fades to its average once a period is smaller than a pixel.
 float pline(float x,float w,float f){ f=max(f,1e-4); float d=abs(fract(x-.5)-.5); return mix(clamp((min(d+f*.5,w)-max(d-f*.5,-w))/f,0.,1.),min(2.*w,1.),smoothstep(.35,1.1,f)); }
@@ -880,7 +904,14 @@ vec3 pack(float h){                                // printed packaging: a handf
 vec3 bulb(float r,float office){ vec3 c=mix(mix(vec3(1.0,.62,.31),vec3(1.0,.80,.54),h11(r*31.)),vec3(.80,.94,.98),step(1.-.22-.45*office,h11(r*53.))); float tv=step(.955,h11(r*71.))*(1.-office); return mix(c,vec3(.34,.50,.95)*(.65+.35*h11(floor(uTime*3.+r*90.)+r)),tv); }
 // A box room seen from its window at p (x, y across the opening, z into the building) along d. r: its hash, lit: 0 dark, 1 lights on.
 vec3 roomAt(vec3 p,vec3 d,vec3 room,float r,float lit,float office){
-  vec3 inv=1./(max(abs(d),vec3(1e-4))*(step(vec3(0.),d)*2.-1.)),t=max(-p*inv,(room-p)*inv); t.z=(room.z-p.z)*inv.z; float k=min(t.x,min(t.y,t.z)); vec3 h=p+d*k,c=mix(vec3(.52,.44,.34),vec3(.36,.42,.42),h11(r*91.)); c=mix(c,vec3(.58,.58,.55),office); float gl=0.;
+  // The pane can extend above the virtual ceiling, or a pixel can straddle the reveal.
+  // Never trace backwards from those origins: negative virtual depth overflows the lighting falloff.
+  p=clamp(p,vec3(0.),room);
+  vec3 inv=1./(max(abs(d),vec3(1e-4))*(step(vec3(0.),d)*2.-1.));
+  vec3 t=max(-p*inv,(room-p)*inv);
+  t=mix(t,vec3(1e20),lessThan(abs(d),vec3(1e-8)));
+  float k=max(0.,min(t.x,min(t.y,t.z)));
+  vec3 h=clamp(p+d*k,vec3(0.),room),c=mix(vec3(.52,.44,.34),vec3(.36,.42,.42),h11(r*91.)); c=mix(c,vec3(.58,.58,.55),office); float gl=0.;
   if(k==t.z){ c*=.85; vec2 f=abs(h.xy-vec2(room.x*(.3+.4*h11(r*7.)),1.7)); if(f.x<.42&&f.y<.30&&office<.5) c=mix(vec3(.30,.13,.09),vec3(.10,.17,.24),h11(r*13.)); c*=1.-.6*step(h.y,.82)*step(abs(h.x-room.x*.5),.9); if(office>.5) c*=1.-.45*step(h.y,1.35)*step(.3,fract(h.x*.62+r)); }
   else if(k==t.y){ if(h.y>1.6){ c=vec3(.66,.62,.54); if(office>.5){ vec2 g=abs(fract(vec2(h.x/1.6,h.z/1.9))-.5); gl=step(g.x,.36)*step(g.y,.07); } else gl=smoothstep(.20,.13,length(h.xz-room.xz*.5)); } else c=vec3(.20,.13,.08); }
   else c*=1.-.5*step(h.y,.75+.9*h11(r*3.))*step(abs(h.z-room.z*.55),.7);
@@ -996,8 +1027,10 @@ vec3 screenCol(int ch,vec2 u,float a,float seed){
 #endif
 
 void main(){
-  vec3 Ng=normalize(cross(dFdx(vP),dFdy(vP))); vec3 V=uCam-vP; float dist=length(V); V/=dist; if(dot(Ng,V)<0.) Ng=-Ng;
-  vec3 N=normalize(vN.xyz); if(dot(N,Ng)<0.) N=-N;
+  vec3 N=unitOr(vN.xyz,vec3(0.,1.,0.));
+  vec3 Ng=unitOr(cross(dFdx(vP),dFdy(vP)),N);
+  float dist=length(uCam-vP); vec3 V=unitOr(uCam-vP,Ng); if(dot(Ng,V)<0.) Ng=-Ng;
+  if(dot(N,Ng)<0.) N=-N;
   int id=vId&255; float par=float((vId>>8)&255)/255.; vec3 alb=vC.rgb; float rough=vC.a, metal=0., em=float((vId>>16)&255)/255.*8.*uGain, alpha=1., spec=.04, clear=0., wrap=0.; vec3 emi=alb*em; vec2 uv=vUV; vec3 wet=vec3(0.),film=vec3(0.);
   vec2 f2=max(abs(dFdx(uv)),abs(dFdy(uv)))+1e-6, fp=max(abs(dFdx(vP.xz)),abs(dFdy(vP.xz))); float fw=max(f2.x,f2.y), fg=max(fp.x,fp.y);     // pixel footprint in uv and on the ground
   float close=1.-smoothstep(.008,.05,fw);
@@ -1020,7 +1053,7 @@ void main(){
         else if(st==6){ vec2 mt=(e-lo)/vec2(.433,.46); fr=max(fr,max(pline(mt.x,.035,f2.x/.433),pline(mt.y,.035,f2.y/.46))); fc=vec3(.075,.095,.09); }
         else { fr=max(fr,max(bar(e.x,0.,.03,f2.x),st==4?bar(e.y,2.35,.03,f2.y):0.)); fc=vec3(.20,.20,.20); }
         fr=mix(fr,.16,far); vec2 tl=(h22(id2+bh*9.)-.5)*(.012+.02*step(3.,float(st)))*(1.-far); float wob=(nsl(g*vec2(.055,.04)+r,3.)-.5)*.03*near; vec3 n2=normalize(N+R3*(tl.x+wob)+vec3(0,1,0)*(tl.y+wob*.6)),R=reflect(-V,n2); float F=.05+.95*pow(1.-clamp(dot(N,V),0.,1.),5.); F=mix(F,1.,off?.20:.11);
-        glass=mix(glass*mix(1.,.80,float(off)),ENV(R,mix(.14,.40,smoothstep(.03,.25,fw))),F)+uSunCol*pow(max(dot(R,uSun),0.),mix(900.,120.,far))*shg*mix(7.,1.2,far);
+        glass=mix(glass*mix(1.,.80,float(off)),ENV(R,mix(.14,.40,smoothstep(.03,.25,fw))),F)+glassSun(n2,V,R,vec3(1.),shg,mix(900.,120.,far),mix(7.,1.2,far));
         glass=mix(glass,fc*(ambient(N,vP.y)*.8+uSunCol*max(dot(N,uSun),0.)*shg),fr);
         if((st==0||st==2||st==7)&&fract(r*13.7)<.17&&near>0.){ float ac=inside(q,vec2(-.33,lo.y-.02),vec2(.33,lo.y+.40),f2)*near; vec3 k=vec3(.42,.41,.37)*(.75+.25*smoothstep(.2,.5,abs(fract(q.y/.05)-.5)))*(ambient(N,vP.y)+uSunCol*max(dot(N,uSun),0.)*sh); glass=mix(glass,k,ac); }      // a window air conditioner
       }
@@ -1041,7 +1074,7 @@ void main(){
       vec3 in_=mix(vec3(.030,.034,.040)*day,b*uGain*.40*glint(),lit); if(near>0.&&hi){ vec3 rc=roomAt(vec3(uv.x-room.x*4.8,q.y,0.),d,vec3(4.8,3.25,9.),r,lit,1.); float bl=step(.45,fract(r*17.)),bd=bl*above(3.6-2.2*fract(r*41.),q.y,fw); in_=mix(in_,rc,near); in_=mix(in_,vec3(.55)*(ambient(N,vP.y)*.3+b*lit*uGain*.2),bd*near); }
       in_*=mix(vec3(.9),tn*3.2,.6); in_=mix(in_,tn*(ambient(N,vP.y)+uSunCol*max(dot(N,uSun),0.)*sh)*.55,sp);
       vec2 tl=(h22(id2+bh*5.)-.5)*.016*(1.-far); vec2 pq=(q/P-.5)*vec2(1.,.6); vec3 n2=normalize(N+R3*(tl.x+pq.x*.010*(1.-far))+vec3(0,1,0)*(tl.y+pq.y*.010*(1.-far))),R=reflect(-V,n2); float F=.05+.95*pow(1.-clamp(dot(N,V),0.,1.),5.); F=mix(F,1.,st==2?.42:st==3?.16:.30); vec3 rt=mix(vec3(1.),tn/max(max(tn.r,tn.g),tn.b),.45);
-      glass=mix(in_,ENV(R,mix(.10,.35,smoothstep(.03,.25,fw)))*rt,F)+uSunCol*rt*pow(max(dot(R,uSun),0.),mix(1200.,160.,far))*sh*mix(9.,1.6,far); pane=1.-clamp(mu,0.,1.); alb=st==1?vec3(.17,.12,.07):st==3?vec3(.05):vec3(.36,.37,.38); metal=.5; rough=.4; open=1.;
+      glass=mix(in_,ENV(R,mix(.10,.35,smoothstep(.03,.25,fw)))*rt,F)+glassSun(n2,V,R,rt,sh,mix(1200.,160.,far),mix(9.,1.6,far)); pane=1.-clamp(mu,0.,1.); alb=st==1?vec3(.17,.12,.07):st==3?vec3(.05):vec3(.36,.37,.38); metal=.5; rough=.4; open=1.;
     }
   }
   if(lid){ float g=texture(uNoise,vP.xz*.9).b,l=ns(vP.xz*.031); alb=mix(vec3(.17,.155,.14),vec3(.26,.245,.22),h21(floor(vP.xz/30.)))*(.6+.5*l)*(.8+.4*g); rough=.95; }      // the flat top of a box whose walls are one of these
@@ -1057,7 +1090,7 @@ void main(){
     vec2 cid=floor(uv/vec2(3.1,3.3)),lq=vec2(uv.x-cid.x*3.1-1.55,uv.y-cid.y*3.3); float r=h21(cid*1.7+floor(vP.xz*.05)); vec3 R3=normalize(cross(vec3(0,1,0),N)+vec3(1e-4,0,0)); sh=shadowAt(vP,N); float share=mix(uHomes,uOffice*.6,step(.8,h21(floor(vP.xz*.02)))),far=smoothstep(.5,1.6,fw),lit=mix(step(1.-share,fract(r*7.13)),share,far);
     vec3 inn=windowCol(vec2(lq.x*1.05,lq.y),vec2(-.72,.9),vec2(.72,2.7),r,vec3(dot(-V,R3),-V.y,max(dot(V,N),.05)),N,V,sh,fw,lit,0.,far);
     float wob=(nsl(uv*vec2(.055,.04),3.)-.5)*.05*(1.-smoothstep(.05,.3,fw)); vec3 n2=normalize(N+vec3(wob,wob*.6,-wob)),R=reflect(-V,n2); float F=.05+.95*pow(1.-clamp(dot(N,V),0.,1.),5.); F=mix(F,1.,.14);
-    vec3 c=inn*.90*(1.-F)+ENV(R,mix(.05,.4,smoothstep(.03,.25,fw)))*F; c=mix(c,vec3(.30,.27,.22)*(ambient(N,vP.y)*.4+uSunCol*sh*.2),ns(uv*vec2(.21,.33))*.025)+uSunCol*pow(max(dot(R,uSun),0.),900.)*sh*6.; vec3 dl=vec3(0.),sl=dl; lamps(vP,N,V,.25,0.,dl,sl); oC=vec4(fogged(c+dl*.04+sl*.5,vP),0.); return;
+    vec3 c=inn*.90*(1.-F)+ENV(R,mix(.05,.4,smoothstep(.03,.25,fw)))*F; c=mix(c,vec3(.30,.27,.22)*(ambient(N,vP.y)*.4+uSunCol*sh*.2),ns(uv*vec2(.21,.33))*.025)+glassSun(n2,V,R,vec3(1.),sh,900.,6.); vec3 dl=vec3(0.),sl=dl; lamps(vP,N,V,.25,0.,dl,sl); oC=out_(c+dl*.04+sl*.5,0.); return;
   }
 #endif
 
@@ -1100,8 +1133,8 @@ void main(){
   if(id==5){                                       // shop glass with a dressed interior behind it
     float lit,sh=shadowAt(vP,N); vec3 inn=interior(N,V,uv,dist,fw,sh);
     float wob=(nsl(uv*vec2(.055,.04),3.)-.5)*.05; vec3 n2=normalize(N+vec3(wob,wob*.6,-wob)); vec3 R=reflect(-V,n2); float F=.05+.95*pow(1.-clamp(dot(N,V),0.,1.),5.); F=mix(F,1.,.10);
-    vec3 e=ENV(R,.10); float s=pow(max(dot(R,uSun),0.),900.)*sh; float dirt=ns(uv*vec2(.21,.33))*.25+smoothstep(1.0,.55,uv.y)*.5; vec3 dl=vec3(0.),sl=dl; lamps(vP,N,V,.2,0.,dl,sl);
-    vec3 c=mix(inn*.90*(1.-F)+e*F,vec3(.30,.27,.22)*(ambient(N,vP.y)*.4+uSunCol*sh*.2),dirt*.10)+uSunCol*s*6.+sl*.6+dl*.05; oC=out_(c,0.); return;
+    vec3 e=ENV(R,.10); float dirt=ns(uv*vec2(.21,.33))*.25+smoothstep(1.0,.55,uv.y)*.5; vec3 dl=vec3(0.),sl=dl; lamps(vP,N,V,.2,0.,dl,sl);
+    vec3 c=mix(inn*.90*(1.-F)+e*F,vec3(.30,.27,.22)*(ambient(N,vP.y)*.4+uSunCol*sh*.2),dirt*.10)+glassSun(n2,V,R,vec3(1.),sh,900.,6.)+sl*.6+dl*.05; oC=out_(c,0.); return;
   } else if(id==30){                               // video billboard: LED dots up close
     if(dot(vN.xyz,V)<0.){ oC=out_(vec3(.045,.047,.050)*(.7+.6*ns(vP.xz*.7+vP.y*1.3))*(ambient(N,vP.y)+uSunCol*max(dot(N,uSun),0.)*shadowAt(vP,N)),0.); return; }
     vec3 Px=dFdx(vP),Py=dFdy(vP); vec2 ux=dFdx(uv),uy=dFdy(uv); float det=ux.x*uy.y-uy.x*ux.y; det=abs(det)<1e-12?1e-12:det; float su=length(Px*uy.y-Py*ux.y),sv=length(Py*ux.x-Px*uy.x),a=clamp(su/max(sv,1e-9),.1,10.); a=exp2(floor(log2(a)*4.+.5)*.25); float W=su/abs(det);
@@ -1149,7 +1182,7 @@ void main(){
   }
 #endif
 #ifdef P_PANE
-  { vec3 R=reflect(-V,N); float F=.06+.94*pow(1.-clamp(dot(N,V),0.,1.),5.); vec3 c=mix(alb*.25*uPal[16].w,ENV(R,.05),F),dl=vec3(0.),sl=dl; lamps(vP,N,V,.15,0.,dl,sl); c+=uSunCol*pow(max(dot(R,uSun),0.),700.)*5.*shadowAt(vP,N)+sl*.6; oC=out_(c,clamp(F+.16+par,0.,1.)); return; }      // clear panes, blended
+  { vec3 R=reflect(-V,N); float F=.06+.94*pow(1.-clamp(dot(N,V),0.,1.),5.); vec3 c=mix(alb*.25*uPal[16].w,ENV(R,.05),F),dl=vec3(0.),sl=dl; lamps(vP,N,V,.15,0.,dl,sl); c+=glassSun(N,V,R,vec3(1.),shadowAt(vP,N),700.,5.)+sl*.6; oC=out_(c,clamp(F+.16+par,0.,1.)); return; }      // clear panes, blended
 #endif
 
 #ifdef P_BASE
@@ -1186,7 +1219,7 @@ void main(){
 #endif
   float ndl=dot(N,uSun),sn=ndl>-wrap&&uSunCol.g>.002?shadowAt(vP,Ng):0.,dif=max((ndl+wrap)/(1.+wrap),0.)*sn; vec3 ld=uPal[17].rgb*(lampGlow(vP)*(.6+.4*N.y)),ls=vec3(0.); lamps(vP,N,V,rough,wrap,ld,ls); vec3 amb=ambient(N,vP.y);
   vec3 F0=mix(vec3(spec),alb,metal); vec3 dcol=alb*(1.-metal);
-  vec3 H=normalize(V+uSun); float a=max(rough*rough,.012),nh=max(dot(N,H),0.),vh=clamp(dot(V,H),0.,1.),nv=clamp(dot(N,V),.03,1.); float dd=nh*nh*(a*a-1.)+1.; float D=a*a/(PI*dd*dd); float k=(rough+1.)*(rough+1.)/8.; float nl=max(ndl,0.); float G=1./((nv*(1.-k)+k)*(nl*(1.-k)+k)); vec3 F=F0+(1.-F0)*pow(1.-vh,5.);
+  vec3 H=unitOr(V+uSun,vec3(0.)); float a=max(rough*rough,.012),nh=clamp(dot(N,H),0.,1.),vh=clamp(dot(V,H),0.,1.),nv=clamp(dot(N,V),.03,1.); float dd=nh*nh*(a*a-1.)+1.; float D=a*a/(PI*dd*dd); float k=(rough+1.)*(rough+1.)/8.; float nl=max(ndl,0.); float G=1./((nv*(1.-k)+k)*(nl*(1.-k)+k)); vec3 F=F0+(1.-F0)*pow(1.-vh,5.);
   vec3 c=dcol*(uSunCol*dif+amb+ld)+uSunCol*F*min(D*G*.25,16.)*nl*sn+ls*mix(vec3(1.),alb*14.,metal);
   vec3 R=reflect(-V,N); vec3 Fe=F0+(max(vec3(1.-rough),F0)-F0)*pow(1.-nv,5.);
 #ifdef P_GROUND
@@ -1249,13 +1282,14 @@ void main(){ vec4 f=uIVP*vec4(q*2.-1.,1.,1.); vec3 d=normalize(f.xyz/f.w-uCam); 
 static const char *VS_PART = R"GLSL(
 layout(location=0) in vec4 aPS; layout(location=1) in vec4 aCol; layout(location=2) in vec2 aQ; layout(location=3) in vec2 aK;
 uniform mat4 uVP; out vec4 vC; out vec2 vQ; flat out vec2 vK; flat out float vS; out vec3 vP; out vec3 vL;
-void main(){ vC=aCol; vQ=aQ; vK=aK; vS=aPS.w; vP=aPS.xyz; vL=vec3(0.); if(aK.x<7.5){ vL=uPal[17].rgb*lampGlow(vP); vec3 sp=vec3(0.); lamps(vP,vec3(0.,1.,0.),vec3(0.,1.,0.),1.,3.,vL,sp); vL/=max(1.,max(vL.r,vL.g)); } gl_Position=uVP*vec4(aPS.xyz,1.); }
+void main(){ vC=aCol; vQ=aQ; vK=aK; vS=aPS.w; vP=aPS.xyz; vL=vec3(0.); if(aK.x<7.5||(aK.x>9.5&&aK.x<11.5)){ vL=uPal[17].rgb*lampGlow(vP); vec3 sp=vec3(0.); lamps(vP,vec3(0.,1.,0.),vec3(0.,1.,0.),1.,3.,vL,sp); vL/=max(1.,max(vL.r,vL.g)); } gl_Position=uVP*vec4(aPS.xyz,1.); }
 )GLSL";
 // kinds: 0 water drop, 1 vapour or dust, 2 spark, 3 leaf, 4 water jet (q.y = seconds in flight), 5 falling water sheet, 6 flame, 7 mark on the ground, 8
-// contact shadow, 9 crumbs of glass and trim
+// contact shadow, 9 crumbs of glass and trim, 10 matte contact print, 11 transient contact fleck, 12 Comet halo
 static const char *FS_PART = R"GLSL(
 in vec4 vC; in vec2 vQ; flat in vec2 vK; flat in float vS; in vec3 vP; in vec3 vL; out vec4 o; uniform sampler2DArrayShadow uShadow;
 void main(){ float r=length(vQ),a,k=vK.x,sd=vK.y; vec3 c=vC.rgb;
+  if(k>11.5){ float a0=atan(vQ.y,vQ.x),rim=.77+.032*sin(6.*a0+sd); float edge=1.-smoothstep(.01,.12,abs(r-rim)); float gl=exp(-r*r*7.); float k0=(edge*.85+gl*.18)*vC.a; o=vec4(c*k0*2.7,0.); return; } // painted Comet halo; light, not an opaque disc
   if(k>7.5&&k<8.5){ float R=min(min(vS,sd),.35); vec2 e=abs(vQ)-vec2(vS,sd)+R; float d=length(max(e,0.))+min(max(e.x,e.y),0.)-R; a=(1.-smoothstep(-c.r*.25,c.r,d))*vC.a*(1.-hazeAmt(vP)); if(a<.004) discard; o=vec4(0.,0.,0.,a); return; }      // 8 contact shadow: a soft box, vQ in metres from its middle, vS and sd its half sizes, c.r the width of the rim
   if(k>1.5&&k<2.5){ a=exp(-vQ.y*vQ.y*4.)*smoothstep(1.,.3,abs(vQ.x))*vC.a; o=vec4(c*10.*a*mix(uGain,1.,.4),0.); return; }
   if(k>5.5&&k<6.5){ vec2 u=vQ*vec2(.17,.13)+vec2(sd*.37,sd*.71-uTime*.42); float n=nsl(u,0.)*.62+nsl(u*2.7+vec2(0.,-uTime*.5),0.)*.38,e=(1.-r)*1.25+(n-.5)*1.5-max(vQ.y,0.)*.25; a=smoothstep(.02,.75,e)*smoothstep(1.,.75,r); vec3 h=mix(vec3(.85,.10,.01),vec3(1.,.42,.06),smoothstep(.0,.45,a)); h=mix(h,vec3(1.,.82,.45),smoothstep(.45,1.,a)); float bg=smoothstep(.45,1.1,vS); o=vec4(h*c*(a*vC.a*mix(7.,2.3,bg)*(1.-.45*uNight)),a*vC.a*mix(.35,.88,bg)); return; }      // 6 flame. Big ones hide each other, so that a fireball keeps its billows
@@ -1263,6 +1297,17 @@ void main(){ float r=length(vQ),a,k=vK.x,sd=vK.y; vec3 c=vC.rgb;
   vec3 sky=uPal[8].rgb*vec3(.47,.53,.60)+vL*.8;
   if(k<.5){ a=smoothstep(1.,.45,r); float gl=smoothstep(.5,.0,length(vQ-vec2(.2,.3))); c=c*(sky*1.15+uSunCol*sh*(.13+.50*pow(mu,5.)))+(uSunCol*sh+vL)*gl*.30; }
   else if(k<1.5){ float n=nsl(vQ*.085+sd*.37-vec2(0.,uTime*.012),1.)*.62+nsl(vQ*.24+sd*.71,1.)*.38; a=clamp((1.-r*r)*1.15-smoothstep(.10,1.1,vS)*(1.-n)*1.25,0.,1.); a*=a*(3.-2.*a)*max(smoothstep(-.10,.12+vS*.3,vP.y),step(vP.y,-1.)); c*=sky*1.15+uSunCol*sh*(.16+.75*pow(mu,5.)); }
+  else if(k>10.5){ float e=(abs(vQ.x)*.65+abs(vQ.y)*.95+r*.58); float w=clamp(fwidth(e),.035,.33);
+    a=1.-smoothstep(.85-w,.85+w,e); c*=max(vec3(.32),sky+uSunCol*sh*.66); }  // a soft-edged, flat painted dash, not a luminous spark
+  else if(k>9.5){ vec2 q=vQ; float bias=fract(sd*.618)*2.-1.;
+    q.y+=bias*.13*q.x+.048*sin(7.*q.x+sd)+.027*sin(11.*q.x-sd*.42);
+    q.x+=.052*sin(6.7*q.y+sd*.51);
+    float e=length((q+vec2(.17,.025))*vec2(1.35,1.30))-.59;
+    e=min(e,length((q-vec2(.135,-.12))*vec2(1.50,1.25))-.34);
+    e=min(e,length((q-vec2(.51,.20+bias*.08))*vec2(1.10,1.50))-.14);
+    e=min(e,length((q-vec2(-.43,.57))*vec2(1.46,1.0))-.083);
+    float edge=clamp(fwidth(e)*.85,.016,.22), grain=nsl(vQ*.19+sd*.27,0.); a=(1.-smoothstep(-edge,edge,e))*(.84+.16*grain);
+    c*=max(vec3(.22),sky*1.12+uSunCol*sh*.65)*(.91+.14*smoothstep(-.40,-.04,e)); }  // a small, broken ink silhouette on its actual support plane
   else if(k>8.5){ vec2 g=vP.xz*31.,i=floor(g); float h=h21(i+sd),z=max(fwidth(g.x),fwidth(g.y)),t=h21(i+7.7),cv=smoothstep(1.,.1,r)*vC.a; vec2 p=(fract(g)-.5)*mat2(cos(h*40.),sin(h*40.),-sin(h*40.),cos(h*40.))*vec2(1.,1.+1.6*t); a=mix(step(1.-.55*cv,h)*step(max(abs(p.x),abs(p.y)),.16+.22*t),cv*.10,smoothstep(.25,.9,z)); c=t<.55?vec3(.42,.55,.55):t<.85?vec3(.03):c; c*=sky*1.1+uSunCol*sh*(.45+1.6*step(.93,h21(i+2.))); }      // 9 crumbs of glass, plastic and paint
   else if(k>6.5){ float e=max(abs(vQ.x),length(vQ)*step(.001,abs(vQ.y)+abs(dFdx(vQ.y))+abs(dFdy(vQ.y)))),n=nsl(vP.xz*.9+sd,0.); a=smoothstep(1.,.62,e+(n-.5)*.35)*(.72+.5*(n-.3)); c*=sky*1.1+uSunCol*sh*.5; }      // 7 tyre mark, scorch, foam
   else if(k<3.5){ float w=.62*(1.-vQ.x*vQ.x)*(.85+.3*vQ.x); a=smoothstep(w,w-.12,abs(vQ.y)); c*=(.75+.35*smoothstep(.0,.12,abs(vQ.y)))*(sky*1.1+uSunCol*sh*(.42+.5*pow(mu,3.))); }
@@ -1304,7 +1349,27 @@ void main(){ float m=textureLod(uTex,q,0.).a; if(m<.004){ o=vec4(0.); return; } 
   o=vec4(c*m,m); }
 )GLSL";
 static const char *FS_SSRMIX = R"GLSL(
-in vec2 q; out vec4 o; uniform sampler2D uTex,uSsr,uZ; void main(){ float m=textureLod(uTex,q,0.).a; if(m<.004) discard; vec2 e=1./vec2(textureSize(uSsr,0)); float z=texture(uZ,q).r; vec4 s=vec4(0.); float w=1e-4; for(int y=0;y<4;y++)for(int x=0;x<4;x++){ vec2 u=q+(vec2(x,y)-1.5)*1.25*e; vec4 t=texture(uSsr,u); float k=step(.004,t.a)/((1.+abs(texture(uZ,u).r-z)*.6)*(1.+lum(t.rgb)*uExp*.35)); s+=t*k; w+=k; } o=vec4(s.rgb/max(s.a,1e-4)*m,0.); }
+in vec2 q; out vec4 o; uniform sampler2D uSsr,uZ;
+bool reflects(vec2 u){ return any(greaterThanEqual(textureGather(uSsr,u,3),vec4(.004))); }
+void main(){
+  vec2 e=1./vec2(textureSize(uSsr,0));
+  // Skip the depth/filter taps if there can be no reflection. The largest filter
+  // offset is 1.875 texels, so nine 2x2 gathers conservatively cover its 6x6 support.
+  if(!reflects(q)){
+    bool nearby=false;
+    for(int y=-1;y<=1&&!nearby;y++) for(int x=-1;x<=1&&!nearby;x++)
+      if(x!=0||y!=0) nearby=reflects(q+vec2(x,y)*2.*e);
+    if(!nearby) discard;
+  }
+  float z=texture(uZ,q).r; vec3 s=vec3(0.); float w=1e-4;
+  for(int y=0;y<4;y++)for(int x=0;x<4;x++){
+    vec2 u=q+(vec2(x,y)-1.5)*1.25*e; vec4 t=texture(uSsr,u);
+    float k=step(.004,t.a)/((1.+abs(texture(uZ,u).r-z)*.6)*(1.+lum(t.rgb)*uExp*.35));
+    s+=t.rgb*k; w+=k;
+  }
+  // t.rgb already contains the reflection weight. GL_DST_ALPHA supplies the full-size mask.
+  o=vec4(s/w,0.);
+}
 )GLSL";
 // Light scattered by the air between the eye and what it sees, half size: halos around lamps and the beams of headlights. uL: place and beam (cosine of its
 // half angle, 0 all round), colour, direction of each of the strongest lights in view.
@@ -1923,7 +1988,7 @@ struct Target {
   int w = 0, h = 0;
 };
 static GLuint makeTex(int w, int h, GLenum ifmt, GLenum fmt, GLenum type, const void *px, bool lin = true, GLenum wrap = GL_CLAMP_TO_EDGE) {
-  GLuint t;
+  GLuint t = 0;
   glGenTextures(1, &t);
   glBindTexture(GL_TEXTURE_2D, t);
   glTexImage2D(GL_TEXTURE_2D, 0, ifmt, w, h, 0, fmt, type, px);
@@ -1946,7 +2011,7 @@ struct View {
   float dof = 0, focus = 6, vhs = 0, fade = 1, sat = 1.04f;
   vec3 keep;
   float low = 0;
-  bool live = false;
+  bool live = false, cabInterior = false;
 };  // live: the camera behind the player. What moves in between it and keep, or the point low metres below, is drawn thin
 struct Puddle {
   float x, z, r, sq;
@@ -2161,6 +2226,19 @@ struct FrameU {
   mat4 rainM;
 };  // the shaders' Frame block, std140
 
+enum WorldResolution { WORLD_AUTO, WORLD_PERFORMANCE, WORLD_BALANCED, WORLD_SHARP, WORLD_NATIVE, WORLD_N };
+struct WorldPreset {
+  const char *key, *label, *hint;
+  double scale;
+};
+static constexpr WorldPreset WORLD_PRESETS[WORLD_N] = {
+    {"auto", "AUTO", "Adjusts resolution for performance. UI stays full-size.", 1.0},
+    {"performance", "PERFORMANCE 50%", "Half-size 3D rendering for the lightest GPU load.", .50},
+    {"balanced", "BALANCED 75%", "Three-quarter size for a balance of clarity and speed.", .75},
+    {"sharp", "SHARP 90%", "Near-native detail with a little less GPU work.", .90},
+    {"native", "NATIVE 100%", "Renders 3D at the full size of this window. Highest GPU load.", 1.0},
+};
+
 struct Renderer {
   static const int SM = 2048, CASC = 4, GRID = 96, LMAX = 480, DMAX = 80;
   static constexpr float CELL = 7;  // shadow map size and cascades, light grid cells and their size in metres, lights and bent vehicles per frame
@@ -2178,6 +2256,9 @@ struct Renderer {
   GLuint noise = 0, wear = 0, wave = 0, atlas = 0, font = 0, words = 0, emptyVao = 0, ubo = 0, ivb = 0, defTex = 0, leaf = 0, lDat = 0, lIdx = 0, smTex = 0,
          smFb[CASC] = {}, keepTex = 0, keepFb[2] = {}, roofTex = 0, roofFb = 0;
   int W = 0, H = 0;
+  WorldResolution resolution = WORLD_AUTO;
+  int worldReqW = 0, worldReqH = 0, worldLimitW = 0, worldLimitH = 0;
+  bool worldLimited = false;
   GLuint msFb = 0, msCol = 0, msDep = 0;
   static const int BL = 5;
   Target hdr, refl, zT, ssrT, aoT, aoB, airT, eyeT, bloom[BL];
@@ -2636,6 +2717,7 @@ struct Renderer {
     t.w = w;
     t.h = h;
     glGenFramebuffers(1, &t.fb);
+    if (!t.fb) return Target();
     glBindFramebuffer(GL_FRAMEBUFFER, t.fb);
     t.tex = makeTex(w, h, fmt, GL_RGBA, GL_FLOAT, nullptr);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.tex, 0);
@@ -2643,6 +2725,8 @@ struct Renderer {
       t.depth = makeTex(w, h, GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr, false);
       glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, t.depth, 0);
     }
+    if (!t.tex || (dep && !t.depth) || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+      freeTarget(t);
     return t;
   }
   static void freeTarget(Target &t) {
@@ -2653,15 +2737,13 @@ struct Renderer {
     }
     t = Target();
   }
-  void resize(int w, int h) {
-    if (w == W && h == H) return;
-    W = w;
-    H = h;
-    if (msFb) {
-      glDeleteFramebuffers(1, &msFb);
-      glDeleteRenderbuffers(1, &msCol);
-      glDeleteTextures(1, &msDep);
-    }
+  bool allocateWorld(int w, int h) {
+    glDeleteFramebuffers(1, &msFb);
+    glDeleteRenderbuffers(1, &msCol);
+    glDeleteTextures(1, &msDep);
+    msFb = msCol = msDep = 0;
+    for (Target *t : {&hdr, &refl, &zT, &ssrT, &aoT, &aoB, &airT}) freeTarget(*t);
+    for (auto &b : bloom) freeTarget(b);
     glGenFramebuffers(1, &msFb);
     glBindFramebuffer(GL_FRAMEBUFFER, msFb);
     glGenRenderbuffers(1, &msCol);
@@ -2673,27 +2755,61 @@ struct Renderer {
     glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, 4, GL_DEPTH_COMPONENT32F, w, h, GL_TRUE);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D_MULTISAMPLE, msDep,
                            0);  // a texture, so the post passes can read depth without a resolve
-    for (Target *t : {&hdr, &refl, &zT, &ssrT, &aoT, &aoB, &airT}) freeTarget(*t);
-    for (auto &b : bloom) freeTarget(b);
+    if (!msFb || !msCol || !msDep || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
     int hw = std::max(1, w / 2), hh = std::max(1, h / 2);
     hdr = makeTarget(w, h, GL_RGBA16F, false);
+    if (!hdr.fb) return false;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 5);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glGenerateMipmap(GL_TEXTURE_2D);
-    airT = makeTarget(std::max(1, w / 2), std::max(1, h / 2), GL_R11F_G11F_B10F, false);
+    airT = makeTarget(hw, hh, GL_R11F_G11F_B10F, false);
     if (!eyeT.fb) eyeT = makeTarget(1, 1, GL_RGBA16F, false), lastHour = -9;
     refl = makeTarget(hw, hh, GL_RGBA16F, true);
     zT = makeTarget(hw, hh, GL_R32F, false);
+    if (!airT.fb || !eyeT.fb || !refl.fb || !zT.fb) return false;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     ssrT = makeTarget(hw, hh, GL_RGBA16F, false);
     aoT = makeTarget(hw, hh, GL_RG16F, false);
     aoB = makeTarget(hw, hh, GL_RG8, false);
-    int bw = w / 2, bh = h / 2;
+    if (!ssrT.fb || !aoT.fb || !aoB.fb) return false;
+    int bw = hw, bh = hh;
     for (auto &b : bloom) {
       bw = std::max(1, bw / 2);
       bh = std::max(1, bh / 2);
       b = makeTarget(bw, bh, GL_R11F_G11F_B10F, false);
+      if (!b.fb) return false;
+    }
+    return true;
+  }
+  // Internal world pixels follow the drawable. The compositor and UI keep its full size.
+  void resizeWorld(int pw, int ph) {
+    const double s = resolution == WORLD_AUTO ? std::min(1.0, 1700.0 / pw) * scale : WORLD_PRESETS[resolution].scale;
+    auto px = [](int n, double f) { return std::max(1, (int)std::lround(n * f)); };
+    const int wantW = px(pw, s), wantH = px(ph, s);
+    if (wantW == worldReqW && wantH == worldReqH) return;
+    if (!worldLimitW) {
+      GLint texMax = 0, rbMax = 0, viewMax[2] = {};
+      glGetIntegerv(GL_MAX_TEXTURE_SIZE, &texMax);
+      glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &rbMax);
+      glGetIntegerv(GL_MAX_VIEWPORT_DIMS, viewMax);
+      worldLimitW = std::max(1, std::min({texMax, rbMax, viewMax[0]}));
+      worldLimitH = std::max(1, std::min({texMax, rbMax, viewMax[1]}));
+    }
+    double f = std::min({s, (double)worldLimitW / pw, (double)worldLimitH / ph});
+    // If the driver cannot allocate this size, step down without changing the saved preset or retrying each frame.
+    for (bool first = true;; first = false) {
+      const int w = px(pw, f), h = px(ph, f);
+      if ((first && w == W && h == H) || allocateWorld(w, h)) {
+        W = w;
+        H = h;
+        worldReqW = wantW;
+        worldReqH = wantH;
+        worldLimited = w < wantW || h < wantH;
+        return;
+      }
+      if (w <= 64 && h <= 64) throw std::runtime_error("Could not allocate the 3D render targets.");
+      f *= .75;
     }
   }
   static void tex(int u, GLenum t, GLuint id) {
@@ -3094,7 +3210,21 @@ struct Renderer {
   }
   bool lite =
       false;  // the last resort for slow graphics: coarser meshes sooner, no mirrored scene, no beams of light, no reflections of the screen on dry ground
+  void resetResolutionTiming() {
+    for (bool &q : tqOn) q = false;  // queued measurements were taken at the old resolution
+    gpuMs = 0;
+    calm = 0;
+    scale = 1;
+    lite = false;
+  }
+  void setResolution(WorldResolution next) {
+    if (resolution == next) return;
+    resolution = next;
+    worldReqW = worldReqH = 0;
+    resetResolutionTiming();
+  }
   void pace() {
+    if (resolution != WORLD_AUTO) return;
     if (dozing) calm = 0;
     if (++calm < 12) return;
     float s = scale;
@@ -3122,7 +3252,9 @@ struct Renderer {
 
   void render(const View &v, vec3 focus, GLuint outFb, int outW, int outH) {
     clockStart();
-    mat4 P = mPersp(v.fov, (float)W / H, nearZ, farZ);
+    const float aspect = (float)outW / outH;  // aspect belongs to the output, not the rounded render target
+    const float viewNear = v.cabInterior ? .055f : nearZ;  // nearby roof/pillars cannot be cut out by the exterior lens
+    mat4 P = mPersp(v.fov, aspect, viewNear, farZ);
     vec3 fwd = norm(v.at - v.eye), upv = v.up;
     if (v.roll != 0) upv = qrot(qaxis(fwd, v.roll), upv);
     mat4 Vm = mLook(v.eye, v.at, upv), VP = P * Vm;
@@ -3388,7 +3520,7 @@ struct Renderer {
     tex(TU_A, GL_TEXTURE_2D, hdr.tex);
     const bool river = v.eye.x < -150 || v.eye.x > 1500 || v.eye.y > 25;
     const float th = tanf(v.fov * .5f);
-    const vec3 rt = norm(cross(fwd, upv)), rgt = rt * (th * W / H), top = cross(rt, fwd) * th;
+    const vec3 rt = norm(cross(fwd, upv)), rgt = rt * (th * aspect), top = cross(rt, fwd) * th;
     auto rays = [&](Prog &p) {
       p.v3("uFwd", fwd);
       p.v3("uRight", rgt);
@@ -3407,6 +3539,8 @@ struct Renderer {
       tex(TU_D, GL_TEXTURE_2D, ssrT.tex);
       ssrMix.use();
       glEnable(GL_BLEND);
+      // The HDR texture is the draw attachment, not an input. Fixed-function blending
+      // reads the exact destination reflection mask without a texture feedback loop.
       glBlendFuncSeparate(GL_DST_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
       tri();
       glDisable(GL_BLEND);
@@ -3485,7 +3619,7 @@ struct Renderer {
     post.f("uFocus", v.focus);
     post.f("uFade", v.fade);
     post.f("uSat", v.sat);
-    post.f("uNear", nearZ);
+    post.f("uNear", viewNear);
     post.f("uFar", farZ);
     tri();
     clockStop();
@@ -4231,6 +4365,74 @@ static vec3 terrainN(float x, float z) {
 static inline float waterY(float x, float z) {
   return inRiver(x) ? WATER_Y : len(vec2{x, z} - POND) < POND_R + 6 && inPark(x, z) ? POND_Y : -1e9f;
 }  // surface height, or far below when there is none
+
+// The walkable and drivable map ends at the public-works perimeter, not the horizon mesh.
+// Ordered with the playable side to the left. The park and the two Hudson shores do not share a rectangular limit.
+static constexpr vec2 CITY_LIMIT[] = {
+    {-1860, -1138}, {-853, -1138}, {-853, -1086}, {268, -1086}, {268, -1402}, {788, -1402},
+    {788, -1086}, {1952, -1086}, {1952, 1116}, {-853, 1116}, {-853, 1032}, {-1860, 1032}};
+static constexpr int CITY_EDGE_COUNT = sizeof(CITY_LIMIT) / sizeof(*CITY_LIMIT);
+static bool inPlayableCity(vec3 p, float pad = 0) {
+  if (!(p.x > -1860 && p.x < 1952 && p.z > -1402 && p.z < 1116)) return false;
+  const bool jersey = p.x < -853, park = p.x > 268 && p.x < 788;
+  const float north = jersey ? -1138.f : park ? -1402.f : -1086.f, south = jersey ? 1032.f : 1116.f;
+  if (!(p.z > north && p.z < south)) return false;
+  if (pad <= 0) return true;
+  if (p.z > -1086 + pad && p.z < 1032 - pad && p.x > -1860 + pad && p.x < 1952 - pad) return true;
+  const vec2 q{p.x, p.z};
+  for (int i = 0; i < CITY_EDGE_COUNT; i++) {
+    const vec2 a = CITY_LIMIT[i], d = CITY_LIMIT[(i + 1) % CITY_EDGE_COUNT] - a;
+    const vec2 v = q - a - d * sat(dot(q - a, d) / dot(d, d));
+    if (dot(v, v) < pad * pad) return false;
+  }
+  return true;
+}
+// Recover only horizontal position. An airborne rider still lands and a swimmer still swims.
+static vec3 keepInPlayableCity(vec3 p, float pad = 0) {
+  if (inPlayableCity(p, pad) || !std::isfinite(p.x) || !std::isfinite(p.z)) return p;
+  const vec2 q{p.x, p.z};
+  const float inset = pad + .055f;
+  float best = 1e30f;
+  vec3 out{-33, p.y, -1};
+  for (int i = 0; i < CITY_EDGE_COUNT; i++) {
+    vec2 a = CITY_LIMIT[i], v = CITY_LIMIT[(i + 1) % CITY_EDGE_COUNT] - a;
+    const float l = len(v);
+    v = v * (1 / l);
+    const vec2 t = a + v * clampf(dot(q - a, v), inset, l - inset) + vec2{-v.y, v.x} * inset;
+    const float d = dot(t - q, t - q);
+    const vec3 b{t.x, p.y, t.y};
+    if (d < best && inPlayableCity(b, pad)) best = d, out = b;
+  }
+  return out;
+}
+static vec3 stopAtCityEdge(vec3 &p, vec3 &v, float pad) {
+  const vec3 q = keepInPlayableCity(p, pad), shift = q - p;
+  if (dot(shift, shift) > 1e-8f) {
+    bool clipped = false;
+    const float recovery = len(shift);
+    const vec2 at{q.x, q.z}, from{p.x, p.z};
+    for (int i = 0; i < CITY_EDGE_COUNT; i++) {
+      const vec2 a = CITY_LIMIT[i], d = CITY_LIMIT[(i + 1) % CITY_EDGE_COUNT] - a;
+      const float l = len(d);
+      const vec2 u = d * (1 / l), n{-u.y, u.x};
+      const float t = dot(at - a, u), oldT = dot(from - a, u), oldD = dot(from - a, n);
+      const bool atFace = t >= 0 && t <= l && dot(at - a, n) <= pad + .09f;
+      const bool crossed = oldT >= 0 && oldT <= l && oldD >= -std::max(4.f, recovery + .1f);
+      if ((!atFace && !crossed) || oldD >= pad) continue;
+      const vec3 f{n.x, 0, n.y};
+      v -= f * std::min(0.f, dot(v, f));
+      clipped = true;
+    }
+    // A convex corner may correct two coordinates; the normal of each face above
+    // removes outward motion without throwing away velocity parallel to the wall.
+    if (!clipped) {
+      const vec3 n = norm(shift);
+      v -= n * std::min(0.f, dot(v, n));
+    }
+    p = q;
+  }
+  return shift;
+}
 
 // ---- blocks ----------------------------------------------------------------
 // Block (i, n) lies between avenues i and i+1 and between street n+1 (north) and street n (south).
@@ -5425,8 +5627,21 @@ static const PropDef PROPS[PR_COUNT] = {{"LAMP POST", 90, .12f, 7.2f, true}, {"S
                                         {"SCAFFOLD", 160, 1.6f, 3.5f, true}, {"NEWSSTAND", 0, 2, 2.6f, true},    {"FOOD CART", 260, 1.2f, 2.3f, true},
                                         {"PLANTER", 90, .5f, 1.1f, true},    {"TOLL ARM", 9, 1.6f, 1.2f, true}};
 
+// These are artwork placements, read once on the far-build pass. They do not bake a mesh or collision into the tile.
+enum ParkedModel { PK_SEDAN, PK_VAN, PK_TRUCK };
+struct ParkedArt {
+  vec3 p;
+  float yaw;
+  ParkedModel model;
+  unsigned tint;
+};
 struct Kit {
   Mesh mesh, glass;
+  bool recordParking = false;
+  std::vector<ParkedArt> parking;
+  void parkVehicle(vec3 p, float yaw, ParkedModel model, unsigned tint) {
+    if (recordParking) parking.push_back({p, yaw, model, tint});
+  }
   std::vector<Solid> sol;
   std::vector<Rail> rails;
   std::vector<Emitter> emit;
@@ -8071,37 +8286,7 @@ struct Kit {
     decal(m, {a - .024f, lo + .5f, -.75f}, {0, 0, 1.5f}, {0, .62f, 0}, tTags[1]);
     decal(m, {a - .024f, lo + 1.25f, -.95f}, {0, 0, 1.25f}, {0, .52f, 0}, tTags[5]);
   }
-  void parked(float x, float z, float yaw, int kind, unsigned tint = 0) {  // collision follows the hood, screens, roof and trunk
-    MB m = mb(), g(&glass);
-    m.X = g.X = mAt({x, 0, z}, yaw);
-    car(m, kind, &g, tint);
-    const CarSpec &s = carSpec(kind);
-    vec3 f = yawDir(yaw), c{x, 0, z};
-    bool sd = kind <= 2;
-    auto bx = [&](float a, float b, float hz, float h, bool thin) {
-      solid(SOL_BOX, c + f * ((a + b) * .5f), {(b - a) * .5f, 0, hz}, yaw, 0, h, h, SF_METAL, thin);
-    };
-    auto ramp = [&](float lo, float hi, float hz, float ya, float yb) {
-      solid(SOL_WEDGE, c + f * ((lo + hi) * .5f), {fabsf(hi - lo) * .5f, 0, hz}, hi > lo ? yaw : yaw + PI, 0, ya, yb, SF_METAL, true);
-    };
-    float rf = s.roof + s.crown - .01f;
-    if (sd) {
-      bx(-2.72f, 1.0f, .93f, .975f, true);
-      ramp(2.72f, 1.0f, .90f, .74f, .965f);
-      bx(s.c1, s.a1, s.zr, rf, true);
-      ramp(s.a0 + .1f, s.a1, .72f, s.belt, rf);
-      ramp(s.c0 - .1f, s.c1, .72f, s.belt, rf);
-    } else if (kind == 3) {
-      bx(s.c0 - .06f, s.a1, .97f, rf, false);
-      ramp(s.a0 + .1f, s.a1, .90f, s.belt, rf);
-      ramp(2.76f, s.a0, .93f, .94f, 1.14f);
-    } else {
-      bx(-3.65f, .85f, 1.12f, 3.12f, false);
-      bx(.85f, s.a1, .95f, rf, false);
-      ramp(s.a0 + .1f, s.a1, .92f, 1.2f, rf);
-      bx(2.3f, 3.08f, .94f, 1.17f, true);
-    }
-  }
+
   // ---- buildings ----  facade frame: local x = along the wall, y = up, z = out toward the viewer
   struct BStyle {
     unsigned wall, trim;
@@ -23917,14 +24102,6 @@ struct Kit {
     m.bbox({-640, H, -290}, {-633, H + 3, -284}, 4);
     if (fine) solidBox({-640, H, -290}, {-633, H + 3, -284}, SF_CONCRETE);
     landing(-718, -273, 70, fine);
-    if (!fine) return;
-    solidBox({X0, CURB, Z0}, {X1, H, Z1}, SF_CONCRETE);
-    solidBox({-586, CURB, Z1}, {-574, H, -232.2f}, SF_CONCRETE);
-    slope(a, b, 3.8f, 12, 0, SF_ASPHALT);
-    slope(a + vec3{0, 0, 3.7f}, b + vec3{0, 0, 3.7f}, .12f, 0, .8f, SF_CONCRETE, true);
-    rail({a + vec3{0, .82f, 3.7f}, b + vec3{0, .82f, 3.7f}}, SF_CONCRETE, "Terminal Ramp");
-    rail({{X1, H + .87f, Z0 + .15f}, {X0, H + .87f, Z0 + .15f}}, SF_CONCRETE, "Terminal Roof");
-    rail({{X1 - .15f, H + .87f, Z1}, {X1 - .15f, H + .87f, Z0}}, SF_CONCRETE, "Terminal Roof");
     Rng r(505);
     m.st = S(0xe8e4d8, M_PAINT, .7f);
     for (float z : {-300.f, -285.f, -262.f, -247.f})
@@ -23934,9 +24111,21 @@ struct Kit {
         bool far_ = z == -300 || z == -262;
         m.st = S(0xe8e4d8, M_PAINT, .7f);
         float a0 = z - 2.6f;
-        m.quad({x, H + .012f, a0 + 5.2f}, {x + .1f, H + .012f, a0 + 5.2f}, {x + .1f, H + .012f, a0}, {x, H + .012f, a0});
-        if (r.chance(.24f)) tinCar({x + 1.45f, H, z}, far_ ? -PI / 2 : PI / 2, r.chance(.75f) ? 1 : 3, carTint(r), true);
+        if (fine) m.quad({x, H + .012f, a0 + 5.2f}, {x + .1f, H + .012f, a0 + 5.2f}, {x + .1f, H + .012f, a0}, {x, H + .012f, a0});
+        // Point the noses out of the bay; avoid the roof plant and access ramp.
+        if (r.chance(.24f)) {
+          const auto model = r.chance(.75f) ? PK_SEDAN : PK_VAN;
+          parkVehicle({x + 1.45f, H, z}, far_ ? -PI / 2 : PI / 2, model, carTint(r));
+        }
       }
+    if (!fine) return;
+    solidBox({X0, CURB, Z0}, {X1, H, Z1}, SF_CONCRETE);
+    solidBox({-586, CURB, Z1}, {-574, H, -232.2f}, SF_CONCRETE);
+    slope(a, b, 3.8f, 12, 0, SF_ASPHALT);
+    slope(a + vec3{0, 0, 3.7f}, b + vec3{0, 0, 3.7f}, .12f, 0, .8f, SF_CONCRETE, true);
+    rail({a + vec3{0, .82f, 3.7f}, b + vec3{0, .82f, 3.7f}}, SF_CONCRETE, "Terminal Ramp");
+    rail({{X1, H + .87f, Z0 + .15f}, {X0, H + .87f, Z0 + .15f}}, SF_CONCRETE, "Terminal Roof");
+    rail({{X1 - .15f, H + .87f, Z1}, {X1 - .15f, H + .87f, Z0}}, SF_CONCRETE, "Terminal Roof");
     for (float x : {-660.f, -600.f, -540.f})
       for (float z : {-292.f, -254.f}) prop(PR_LAMP, {x, H, z}, z < -270 ? PI / 2 : -PI / 2);
     kicker(-687, -273, PI, 6, 3.4f, 2.4f, H);
@@ -23945,18 +24134,6 @@ struct Kit {
   static unsigned carTint(Rng &r) {
     static const unsigned c[] = {0x8a1c1c, 0x1f3a5c, 0x2c4a38, 0xb8b4a8, 0x202226, 0x6a7276, 0x7a6a4a, 0x9aa2a4, 0x3a2a44, 0xd8d4c8};
     return c[r.i(10)];
-  }
-  // A parked car whose wheels stand at p.y.
-  void parkedAt(vec3 p, float yaw, int kind, unsigned tint) {
-    size_t v0 = mesh.v.size(), g0 = glass.v.size(), s0 = sol.size();
-    parked(p.x, p.z, yaw, kind, tint);
-    for (size_t i = v0; i < mesh.v.size(); i++) mesh.v[i].p.y += p.y;
-    for (size_t i = g0; i < glass.v.size(); i++) glass.v[i].p.y += p.y;
-    for (size_t i = s0; i < sol.size(); i++) {
-      sol[i].y0 += p.y;
-      sol[i].ya += p.y;
-      sol[i].yb += p.y;
-    }
   }
   void drivingRange(bool fine) {
     const float X0 = -690, Z0 = 772, Z1 = 830, ZB = Z0 + 11;
@@ -24142,10 +24319,9 @@ struct Kit {
         pier(-700, SHORE_W, -676, -618, fine, deck);
         shed(-694, -514, -672, -624, CURB, 11, 0xb8b0a0, 0x4a5a66, fine);
         say(12, {-513.9f, 7.4f, -627}, {0, 0, -42}, 2.6f, .1f);
-        if (fine) {
-          docks({-514, CURB, -626}, {0, 0, -1}, {1, 0, 0}, 44, 6, 5, 5, 0);
-          for (int i = 0; i < 3; i++) parkedAt({-505, CURB, -634.f - i * 11}, PI / 2, 4, 0xe8e4d8);
-        }
+        if (fine) docks({-514, CURB, -626}, {0, 0, -1}, {1, 0, 0}, 44, 6, 5, 5, 0);
+        // Backed up to the loading wall, facing the wide apron for an unobstructed pull-out.
+        for (int i = 0; i < 3; i++) parkVehicle({-505, CURB, -634.f - i * 11}, 0, PK_TRUCK, 0xe8e4d8);
         break;
       case 53:
         stumps(-600, -512, -520, -500, 53, fine);
@@ -24316,11 +24492,17 @@ struct Kit {
           fence({-480, CURB, 640}, {-480, CURB, 675}, 2.6f);
           m.st = S(0xf2c21a, M_METAL, .5f);
           strut(m, {-480, 1.1f, 628.4f}, {-480, 1.1f, 633}, .1f, .12f);
-          for (float z : {627.f, 641.f, 655.f, 669.f})
-            for (float x = -622; x < (z > 641 ? -512 : -490); x += 3.1f)
-              if (r.chance(.62f) && (z != 641 || x < -520)) tinCar({x, CURB, z}, r.chance(.5f) ? PI / 2 : -PI / 2, r.chance(.8f) ? 1 : 3, carTint(r), true);
           for (float x : {-610.f, -570.f, -530.f}) prop(PR_LAMP, {x, 0, 634}, PI / 2);
         }
+        for (float z : {627.f, 641.f, 655.f, 669.f})
+          for (float x = -622; x < (z > 641 ? -512 : -490); x += 3.1f)
+            if (r.chance(.62f) && (z != 641 || x < -520)) {
+              // Reserve the marked recovery vehicles' existing bays at the entrance.
+              if ((fabsf(x + 510) < 3.f && z == 641) || (fabsf(x + 492) < 3.f && z == 627)) continue;
+              const float yaw = r.chance(.5f) ? PI / 2 : -PI / 2;
+              const auto model = r.chance(.8f) ? PK_SEDAN : PK_VAN;
+              parkVehicle({x, CURB, z}, yaw, model, carTint(r));
+            }
         break;
       }
       case 37:
@@ -25073,109 +25255,6 @@ struct Kit {
     m.bbox(lo, hi, skip);
     if (fine) solidBox(lo, hi, surf);
   }
-  // Sedan or van made of a few dozen faces, for car parks. p is the ground, nose +x.
-  void tinCar(vec3 p, float yaw, int kind, unsigned tint, bool fine) {
-    MB m = mb();
-    m.X = mAt(p, yaw);
-    Finish body = S(tint, M_CARPAINT, .3f);
-    if (!fine) {
-      m.st = body;
-      m.box({0, .72f, 0}, {2.4f, .3f, .9f}, 4);
-      m.st = S(0x1a2226, M_METAL, .12f, 0, .85f);
-      if (kind == 3)
-        m.box({-.6f, 1.45f, 0}, {1.9f, .5f, .84f}, 4);
-      else
-        m.box({-.3f, 1.2f, 0}, {1.0f, .25f, .74f}, 4);
-      return;
-    }
-    Finish gl = S(0x1a2226, M_METAL, .12f, 0, .85f);
-    const bool van = kind == 3;
-    const float L = van ? 2.6f : 2.45f, W_ = .92f, wr = van ? .82f : .68f;
-    std::vector<vec2> pr =
-        van ? std::vector<vec2>{{-L, .5f}, {-L, 1.1f}, {-L + .1f, 2.02f}, {.9f, 2.02f}, {1.7f, 1.2f}, {L, 1.02f}, {L, .45f}}
-            : std::vector<vec2>{{-L, .48f}, {-L, .98f}, {-1.55f, 1.02f}, {-.95f, 1.43f}, {.35f, 1.45f}, {1.05f, 1.0f}, {L - .08f, .86f}, {L, .45f}};
-    const float belt = van ? 1.2f : 1.0f;
-    auto wd = [&](float y) { return y > belt ? lerp(W_, wr, sat((y - belt) / (van ? .8f : .42f))) : y < .6f ? W_ - .05f : W_; };
-    for (size_t i = 0; i + 1 < pr.size(); i++) {
-      vec2 a = pr[i], b = pr[i + 1];
-      float wa = wd(a.y), wb = wd(b.y);
-      bool g = van ? i == 3 : i == 2 || i == 4;
-      m.st = body;
-      m.quad({a.x, a.y, wa}, {b.x, b.y, wb}, {b.x, b.y, -wb}, {a.x, a.y, -wa});
-      if (g) {
-        m.st = gl;
-        vec2 c = a + (b - a) * .12f, d = a + (b - a) * .9f;
-        vec2 n = norm(vec2{-(b.y - a.y), b.x - a.x}) * .012f;
-        float k = .86f;
-        m.quad({c.x + n.x, c.y + n.y, wd(c.y) * k}, {d.x + n.x, d.y + n.y, wd(d.y) * k}, {d.x + n.x, d.y + n.y, -wd(d.y) * k},
-               {c.x + n.x, c.y + n.y, -wd(c.y) * k});
-      }
-    }
-    for (float s : {-1.f, 1.f}) {
-      m.st = body;
-      auto Q = [&](vec2 v) { return vec3{v.x, v.y, s * wd(v.y)}; };
-      if (van) {
-        m.quad(Q(pr[0]), Q(pr[6]), Q(pr[5]), Q(pr[1]));
-        m.quad(Q(pr[1]), Q(pr[4]), Q(pr[3]), Q(pr[2]));
-      } else {
-        m.quad(Q(pr[0]), Q(pr[7]), Q(pr[6]), Q(pr[1]));
-        m.quad(Q(pr[1]), Q(pr[6]), Q(pr[5]), Q(pr[2]));
-        m.quad(Q(pr[2]), Q(pr[5]), Q(pr[4]), Q(pr[3]));
-      }
-      m.st = gl;
-      auto P = [&](float x, float y) { return vec3{x, y, s * (wd(y) + .012f)}; };
-      if (van)
-        m.quad(P(.1f, 1.25f), P(1.5f, 1.25f), P(.95f, 1.85f), P(.1f, 1.85f));
-      else
-        m.quad(P(-1.35f, 1.05f), P(.88f, 1.05f), P(.3f, 1.37f), P(-.88f, 1.37f));
-      if (fine) {
-        m.st = body;
-        m.quad(P(-.32f, 1.04f) + vec3{0, 0, s * .004f}, P(-.22f, 1.04f) + vec3{0, 0, s * .004f}, P(-.22f, 1.38f) + vec3{0, 0, s * .004f},
-               P(-.32f, 1.38f) + vec3{0, 0, s * .004f});
-      }
-      for (float x : {-1.5f, 1.52f}) {
-        m.st = S(0x141416, M_RUBBER, .9f);
-        m.cyl({x, .33f, s * (W_ - .2f)}, {x, .33f, s * (W_ + .015f)}, .33f, .33f, fine ? 14 : 6);
-        if (fine) {
-          m.st = S(0xa8acb0, M_METAL, .35f, 0, .9f);
-          m.cyl({x, .33f, s * (W_ + .01f)}, {x, .33f, s * (W_ + .025f)}, .19f, .19f, 10);
-        }
-      }
-      for (float x : {-1.02f, .12f, 1.0f})
-        if (!van || x > 0) {
-          m.st = S(rgb(tint) * .45f, M_PLAIN, .8f);
-          m.box({x, .74f, s * W_}, {.008f, .24f, .004f});
-        }
-      m.st = S(0x202224, M_PLAIN, .6f);
-      m.box({.78f, belt + .06f, s * (W_ + .1f)}, {.07f, .06f, .1f});
-      m.st = S(0xf4f0e0, M_PLAIN, .2f);
-      m.box({L - .02f, .7f, s * .62f}, {.035f, .07f, .16f});
-      m.st = S(0xa01818, M_PLAIN, .3f);
-      m.box({-L - .0f, .82f, s * .68f}, {.02f, .07f, .15f});
-    }
-    m.st = S(0x1a1b1d, M_PLAIN, .9f);
-    m.box({0, .3f, 0}, {L - .1f, .16f, W_ - .12f});
-    m.st = S(van ? 0x2c2e30 : 0x9a9fa2, M_METAL, .4f, 0, .6f);
-    m.box({L + .03f, .5f, 0}, {.07f, .09f, W_ - .04f});
-    m.box({-L - .03f, .54f, 0}, {.07f, .09f, W_ - .04f});
-    m.st = S(0x15161a, M_PLAIN, .6f);
-    m.box({L - .015f, .72f, 0}, {.03f, .08f, .42f});
-    m.st = S(0xe8e0c8, M_PLAIN, .6f);
-    m.box({-L - .02f, .76f, 0}, {.02f, .075f, .16f});
-    if (van) {
-      m.st = gl;
-      m.quad({-L + .03f, 1.35f, -.62f}, {-L + .03f, 1.35f, .62f}, {-L + .085f, 1.85f, .58f}, {-L + .085f, 1.85f, -.58f});
-    }
-    if (!fine) return;
-    vec3 f = yawDir(yaw);
-    if (van) {
-      solid(SOL_BOX, p - f * .75f, {1.85f, 0, .9f}, yaw, p.y, p.y + 2.0f, p.y + 2.0f, SF_METAL, true);
-      solid(SOL_WEDGE, p + f * 1.4f, {.5f, 0, .85f}, yaw + PI, p.y, p.y + 1.15f, p.y + 2, SF_METAL, true);
-    } else {
-      solid(SOL_BOX, p, {L, 0, .9f}, yaw, p.y, p.y + .93f, p.y + .93f, SF_METAL, true);
-      solid(SOL_BOX, p - f * .3f, {.66f, 0, .7f}, yaw, p.y, p.y + 1.44f, p.y + 1.44f, SF_METAL, true);
-    }
-  }
   // Clapboard: overlapping strips, each a little proud at its lower edge. width(y) narrows the wall under a gable. Far away it is one face.
   void clap(vec3 o, vec3 r, vec3 n, float w, float y0, float y1, unsigned c, bool fine, float gable = 0) {
     MB m = facade(o, r, n);
@@ -25375,6 +25454,12 @@ struct Kit {
     m.st = S(c, M_GRASS, .95f);
     m.quad({-D, .05f, w * .5f}, {0, .05f, w * .5f}, {0, .05f, -w * .5f}, {-D, .05f, -w * .5f});
     house(Wd({-set, 0, hz}), yaw, seed, fine);
+    if (r.chance(.42f)) {
+      vec3 q = Wd({-set - r.r(1, 6), 0, -w * .5f + 1.7f});
+      const float head = yaw + (r.chance(.8f) ? 0 : PI);
+      const auto model = r.chance(.75f) ? PK_SEDAN : PK_VAN;
+      parkVehicle(q, head, model, carTint(r));
+    }
     if (!fine) {
       if (seed % 3) {
         vec3 q = Wd({-D + 4, 0, r.r(-w * .3f, w * .3f)});
@@ -25385,10 +25470,6 @@ struct Kit {
     m.st = S(0x8a8680, M_SIDEWALK, .95f);
     m.quad({-set - 11, .075f, -w * .5f + 3.0f}, {0, .075f, -w * .5f + 3.0f}, {0, .075f, -w * .5f + .4f}, {-set - 11, .075f, -w * .5f + .4f});
     m.quad({-set, .075f, hz + .6f}, {0, .075f, hz + .6f}, {0, .075f, hz - .6f}, {-set, .075f, hz - .6f});
-    if (r.chance(.42f)) {
-      vec3 q = Wd({-set - r.r(1, 6), .045f, -w * .5f + 1.7f});
-      tinCar(q, yaw + (r.chance(.8f) ? 0 : PI), r.chance(.75f) ? 1 : 3, carTint(r), true);
-    }
     if (r.chance(.3f)) {
       vec3 q = Wd({-.6f, 0, -w * .5f + 4.4f});
       prop(PR_GARBAGE, q, yaw);
@@ -25478,11 +25559,11 @@ struct Kit {
       for (float x = b.x0 + 2; x < b.x1 - 4.6f; x += 2.75f) {
         bool has = r.chance(full);
         unsigned tint = carTint(r);
-        int kind = r.chance(.78f) ? 1 : 3;
+        const auto model = r.chance(.78f) ? PK_SEDAN : PK_VAN;
         bool rev = r.chance(.5f);
         if (!t.has(x + 1.4f, rowsZ[q])) continue;
         if (fine) line(x, rowsZ[q] - 2.6f, x, rowsZ[q] + 2.6f, .1f, 0xe0dccf, y + .042f);
-        if (has && (fine || !((int)(x * 4) & 7))) tinCar({x + 1.38f, y + .03f, rowsZ[q]}, rev ? PI / 2 : -PI / 2, kind, tint, fine);
+        if (has) parkVehicle({x + 1.38f, y, rowsZ[q]}, rev ? PI / 2 : -PI / 2, model, tint);
       }
   }
   void poleSign(vec3 p, float yaw, float w, float h, vec4 uv, float up, bool fine) {
@@ -25715,10 +25796,13 @@ struct Kit {
     m.st = S(0xe4dcc8, M_PAVER, .9f);
     m.quad({c.x - 1, y + .035f, c.z + 29}, {c.x + 17, y + .035f, c.z + 29}, {c.x + 17, y + .035f, c.z + 16}, {c.x - 1, y + .035f, c.z + 16});
     poleSign({c.x + 26, y, c.z + 27}, .0f, 7.5f, 5.6f, tTown[3], 7.5f, fine);
-    if (!fine) return;
     Rng r(88);
     for (float x = c.x - 24; x < c.x + 24; x += 3)
-      if (r.chance(.4f)) tinCar({x, y + .025f, c.z + 6}, PI / 2, r.chance(.8f) ? 1 : 3, carTint(r), true);
+      if (r.chance(.4f)) {
+        const auto model = r.chance(.8f) ? PK_SEDAN : PK_VAN;
+        parkVehicle({x, y, c.z + 6}, PI / 2, model, carTint(r));
+      }
+    if (!fine) return;
     fence({c.x - 1, y, c.z + 16}, {c.x + 17, y, c.z + 16}, 1.2f);
     fence({c.x + 17, y, c.z + 16}, {c.x + 17, y, c.z + 29}, 1.2f);
     rail({{c.x - 1, y + 1.22f, c.z + 16}, {c.x + 17, y + 1.22f, c.z + 16}}, SF_METAL, "Pool Fence");
@@ -26378,7 +26462,6 @@ struct Kit {
     const float Y = NJ_Y, HW = NJ_HW, xe = NjLand::CX0, ZN = NJ_ST[0] - HW, ZS = NJ_ST[9] + HW;
     bank(t, fine);
     lowBank(t, fine);
-    noiseWall(t, fine);
     if (t.x0 >= xe) return;
     const float px1 = std::min(t.x1, xe);
     MB m = mb();
@@ -26872,10 +26955,13 @@ struct Kit {
     blk({q.x - 22, Y, q.z - 14}, {q.x - 12, Y + 3, q.z - 10.5f}, S(0xd8d0b8, M_CORRUGATE, .7f), fine);
     panes({q.x - 22, Y, q.z - 10.5f}, {1, 0, 0}, {0, 0, 1}, 10, 3, 1, 1.8f, 1.2f, 1, 3, 811);
     sign({q.x - 21, Y + 3.05f, q.z - 10.45f}, {8, 0, 0}, {0, 1.3f, 0}, tTown[23], .3f);
+    Rng r(4);
+    for (int i = 0; i < 16; i++) {
+      const auto model = r.chance(.75f) ? PK_SEDAN : PK_VAN;
+      parkVehicle({-1258 + (i % 8) * 3.1f, Y, 590.f + (i / 8) * 16}, i & 1 ? PI / 2 : -PI / 2, model, carTint(r));
+    }
     if (!fine) return;
     solidBox({q.x + 7, Y, q.z - 9}, {q.x + 9.44f, Y + 2.6f, q.z + 3.2f}, SF_METAL);
-    Rng r(4);
-    for (int i = 0; i < 16; i++) tinCar({-1258 + (i % 8) * 3.1f, Y, 590.f + (i / 8) * 16}, i & 1 ? PI / 2 : -PI / 2, r.chance(.75f) ? 1 : 3, carTint(r), true);
     for (float x : {-1255.f, -1215.f, -1172.f}) prop(PR_LAMP, {x, Y, 572}, -PI / 2);
     {
       vec3 a{-1254, Y, 628}, b{-1242, Y + 3.2f, 628};
@@ -27028,10 +27114,11 @@ struct Kit {
       m.st = S(0x9a7448, M_ROOF, .95f);
       for (float s : {-1.f, 1.f}) m.quad({a.x, Y, a.z + s * 3.4f}, {b.x, Y, b.z + s * 5.4f}, {b.x, b.y, b.z + s * 3.4f}, {a.x, a.y, a.z + s * 3.4f});
       m.quad({b.x, Y, b.z + 5.4f}, {b.x, Y, b.z - 5.4f}, {b.x, b.y, b.z - 3.4f}, {b.x, b.y, b.z + 3.4f});
-      if (fine) {
-        slope(a, b, 3.4f, .4f, .02f, SF_DIRT);
-        Rng r(9);
-        for (int i = 0; i < 7; i++) tinCar({-1286, Y + .01f, 40.f + i * 6}, r.chance(.5f) ? 0 : PI, 1, carTint(r), true);
+      if (fine) slope(a, b, 3.4f, .4f, .02f, SF_DIRT);
+      Rng r(9);
+      for (int i = 0; i < 7; i++) {
+        const float yaw = r.chance(.5f) ? 0 : PI;
+        parkVehicle({-1286, Y, 40.f + i * 6}, yaw, PK_SEDAN, carTint(r));
       }
     }  // dirt barge and a jump onto it
     if (on(330)) {
@@ -27091,56 +27178,6 @@ struct Kit {
     m.st = S(rgb(side[r.i(6)]) * .9f, M_PLAIN, .9f);
     m.quad({a.x, b.y, a.z}, {a.x, b.y, b.z}, r0, r0);
     m.quad({b.x, b.y, b.z}, {b.x, b.y, a.z}, r1, r1);
-  }
-  // The Jersey side ends at a highway noise wall: concrete panels between posts that step with the ground, creeper and paint on some of them. The two roads
-  // that meet it are closed off.
-  void noiseWall(const Rect &t, bool fine) {
-    const float X = MAP_X0 - 6, Z0 = MAP_Z0 - 4, Z1 = MAP_Z1 + 4;
-    struct Run {
-      vec2 a, b;
-    };
-    for (Run q : {Run{{X, Z1}, {X, Z0}}, Run{{X, Z0}, {NJ_SHORE, Z0}}, Run{{NJ_SHORE, Z1}, {X, Z1}}}) {
-      vec2 d = norm(q.b - q.a);
-      float L = len(q.b - q.a);
-      int n = (int)roundf(L / 5);
-      for (int i = 0; i < n; i++) {
-        vec2 u = q.a + d * (L * i / n), v = q.a + d * (L * (i + 1) / n), c = (u + v) * .5f;
-        if (!t.has(c.x, c.y)) continue;
-        float ya = terrainY(u.x, u.y), yb = terrainY(v.x, v.y), w = L / n;
-        if (fabsf(ya - yb) > 5) continue;
-        const float lo = std::min(ya, yb) - .8f, hi = std::max(ya, yb) + 4.6f;
-        Rng r((int)(c.x * 3 + c.y * 7));
-        MB m = facade({u.x, 0, u.y}, {d.x, 0, d.y}, {-d.y, 0, d.x});
-        m.st = S(rgb(0xa39780) * r.r(.88f, 1.06f), M_STONE, .92f, 0, .6f);
-        m.bbox({0, lo, -.12f}, {w, hi, .12f}, 4);
-        if (!fine) continue;
-        m.st = S(0x8f8674, M_STONE, .9f, 0, 1);
-        m.bbox({-.22f, lo, -.24f}, {.22f, hi + .25f, .24f}, 4);
-        m.bbox({.22f, hi - .14f, -.18f}, {w - .22f, hi + .1f, .18f});
-        m.bbox({.22f, hi - 1.5f, .12f}, {w - .22f, hi - 1.36f, .17f}, 32);
-        solidBox({std::min(u.x, v.x) - .15f, lo, std::min(u.y, v.y) - .15f}, {std::max(u.x, v.x) + .15f, hi, std::max(u.y, v.y) + .15f}, SF_CONCRETE);
-        if (r.chance(.22f)) {
-          const float h = r.r(.9f, 2.1f);
-          foliage(m, {w * .5f, std::max(ya, yb) + h, .22f}, {w * .52f, h, .13f}, (int)(130 * h), r, .15f);
-        } else if (r.chance(.10f))
-          decal(m, {.8f, std::max(ya, yb) + .7f, .13f}, {3.4f, 0, 0}, {0, 1.4f, 0}, tTags[r.i(8)]);
-      }
-    }
-    for (float z = Z0; z < Z1; z += 8)
-      if (t.has(X - 6, z) && fabsf(z - BR_Z) > 10) {
-        Rng r((int)(z * 5));
-        grove(X - r.r(5, 14), NJ_Y, z + r.r(0, 6), r.r(9, 15), fall(r), (int)(z * 3) & 1023, fine);
-      }
-    auto shut = [&](vec3 p, float yaw) {
-      if (!fine || !t.has(p.x, p.z)) return;
-      MB m = mb();
-      m.X = mAt(p, yaw);
-      for (float s : {-1.f, 0.f, 1.f}) prop(PR_SAWHORSE, xform(m.X, {0, 0, s * 2.7f}), yaw);
-      m.st = S(0x6a7072, M_METAL, .5f);
-      for (float s : {-1.35f, 1.35f}) m.bbox({-1.5f, 0, s - .04f}, {-1.42f, 2.6f, s + .04f});
-      board(xform(m.X, {-1.4f, 1.6f, 1.6f}), xdir(m.X, {0, 0, -3.2f}), {0, .97f, 0}, East::tClosed, .05f);
-    };
-    shut({X + 5, NJ_Y, BR_Z}, 0);
   }
   void horizon() {
     MB m = mb();
@@ -27718,6 +27755,67 @@ struct Kit {
           if (!((r + c) & 1)) star(p, 0xf0ece2, (c + 1) * cw / 10, 500 - ch + (r + 1) * ch / 12, 6.4f, 5, .42f, 0);
     });
   }
+  // Uses the same runs as the movement backstop. Far panels, near panels and colliders have the same limits.
+  void cityBoundary(vec2 a, vec2 b, int style, bool fine) {
+    const vec2 delta = b - a;
+    const float L = len(delta);
+    const vec3 u{delta.x / L, 0, delta.y / L}, n{-u.z, 0, u.x};
+    const int count = std::max(1, (int)ceilf(L / (style == 0 ? 8.f : 5.f)));
+    const float w = L / count;
+    MB m = facade({a.x, 0, a.y}, u, n);
+    for (int i = 0; i < count; i++) {
+      const float x = i * w, cx = a.x + u.x * x, cz = a.y + u.z * x;
+      const float ex = cx + u.x * w, ez = cz + u.z * w;
+      float y0 = terrainY(cx + u.x * .015f, cz + u.z * .015f);
+      float y1 = terrainY(ex - u.x * .015f, ez - u.z * .015f);
+      const float low = std::min(y0, y1) - .8f, high = std::max(y0, y1);
+      const float A = x - .012f, B = x + w + .012f, z = style == 0 ? .25f : .22f;
+      if (style == 0) { // floating exclusion boom and tall marker buoys at the channel ends
+        m.st = S(0xc87829, M_METAL, .62f);
+        m.bbox({A, WATER_Y - .18f, -.19f}, {B, WATER_Y + .15f, .19f});
+        m.st = S(0xd8742c, M_PLAIN, .8f);
+        m.cyl({x + .4f, WATER_Y - .4f, 0}, {x + .4f, WATER_Y + .78f, 0}, .37f, .21f, fine ? 9 : 6);
+        m.st = S(0xece7cc, M_PAINT, .7f);
+        m.cyl({x + .4f, WATER_Y + .5f, 0}, {x + .4f, WATER_Y + .68f, 0}, .26f, .23f, fine ? 9 : 6);
+      } else {
+        const float h = high + (style == 2 ? 3.75f : style == 3 ? 4.65f : style == 4 ? 1.45f : 3.6f);
+        const float base = high + (style == 2 ? 1.0f : style == 4 ? 1.08f : .72f);
+        m.st = S(style == 2 ? 0x918978 : 0x929186, M_STONE, .9f);
+        m.bbox({A, low, -z}, {B, style == 3 ? h : base, z});
+        if (style != 3 && style != 4) {
+          m.st = S(style == 2 ? 0x4c5750 : (i & 1 ? 0x72685a : 0x837563), style == 2 ? M_FENCE : M_CORRUGATE, .83f);
+          m.quadUV({A, base - .04f, .055f}, {B, base - .04f, .055f}, {B, h, .055f}, {A, h, .055f}, {0, 0, w, h - base});
+          m.quadUV({B, base - .04f, -.055f}, {A, base - .04f, -.055f}, {A, h, -.055f}, {B, h, -.055f}, {0, 0, w, h - base});
+        }
+        m.st = S(style == 2 ? 0xa39a84 : 0x5e625d, M_METAL, .7f);
+        m.bbox({x - .1f, low, -.27f}, {x + .1f, h + .12f, .27f});
+        m.bbox({A, h - .08f, -.12f}, {B, h + .035f, .12f});
+        if (fine) {
+          const vec3 p{cx, 0, cz}, q{ex, 0, ez};
+          const float thickness = style == 3 || style == 4 ? .23f : .18f;
+          // Overlap the end posts at tile seams and footing steps. No grind rail or thin/climbable face.
+          solidBox({std::min(p.x, q.x) - thickness, low, std::min(p.z, q.z) - thickness},
+                   {std::max(p.x, q.x) + thickness, h, std::max(p.z, q.z) + thickness}, SF_CONCRETE);
+        }
+        const float midX = (cx + ex) * .5f, midZ = (cz + ez) * .5f;
+        bool atRoad = style == 4 || (style == 3 && fabsf(midZ - BR_Z) < 3.f);
+        if (style == 1 && fabsf(u.x) > .5f)
+          for (int av = 0; av < AV_N; av++) atRoad |= fabsf(midX - avX(av)) < w * .5f;
+        if (atRoad) {
+          m.st = S(0x252326, M_METAL, .7f);
+          m.bbox({x + w * .5f - 1.58f, base + .15f, .16f}, {x + w * .5f + 1.58f, base + 1.12f, .31f});
+          decal(m, {x + w * .5f - 1.54f, base + .17f, .315f}, {3.08f, 0, 0}, {0, .92f, 0}, East::tClosed);
+          m.st = S(0xe8a739, M_PAINT, .68f);
+          for (int k = 0; k < 5; k++) {
+            const float X = x + (k + .15f) * w / 5.f;
+            const float E = w * .19f, F = w * .07f;
+            m.quad({X, high + .27f, z + .009f}, {X + F, high + .27f, z + .009f},
+                   {X + E, high + .61f, z + .009f}, {X + E - F, high + .61f, z + .009f});
+          }
+        }
+      }
+    }
+  }
   void waterFar() {
     MB m = mb();
     m.st = S(0x2a4a50, M_RIVER, .05f, 0, .3f);
@@ -27730,13 +27828,14 @@ struct Kit {
 // ---- the loaded city ---------------------------------------------------------
 static void paintBikes();
 static void paintPlaces();
-enum TileKind { TK_BLOCK, TK_SHORE, TK_EAST, TK_PARK, TK_EDGE_N, TK_EDGE_S, TK_BRIDGE, TK_JERSEY, TK_WATER };
+enum TileKind { TK_BLOCK, TK_SHORE, TK_EAST, TK_PARK, TK_EDGE_N, TK_EDGE_S, TK_BRIDGE, TK_JERSEY, TK_CITY_EDGE, TK_WATER };
 struct Tile {
   enum State { EMPTY, QUEUED, BUILT, LIVE };
   int id = 0;
   TileKind kind = TK_BLOCK;
   int a = 0, b = 0;
   float x0 = 0, x1 = 0, z0 = 0, z1 = 0;
+  vec2 edge0, edge1;
   std::atomic<int> state{EMPTY};  // a, b: which block, street or cell of its kind
   GpuMesh mesh, glass, far;
   Kit *kit = nullptr;
@@ -27802,6 +27901,7 @@ struct World {
   mutable std::vector<uint32_t> mark;
   mutable uint32_t stamp = 0;
   std::vector<std::unique_ptr<Tile>> tile;
+  std::vector<ParkedArt> parking;
   vec3 fountain{-17, 0, 18.5f};
   float fountainR = 3.7f, fountainY = .42f;
   int version = 0;
@@ -28017,6 +28117,34 @@ struct World {
     }
     for (int j = 0; j < 20; j++)
       for (int i = 0; i < 4; i++) addTile(TK_JERSEY, i, j, -1960 + 175.f * i, -1960 + 175.f * (i + 1), -1500 + 135.f * j, -1500 + 135.f * (j + 1));
+    auto boundary = [&](vec2 a, vec2 b, int style) {
+      const int n = std::max(1, (int)ceilf(len(b - a) / 66.f));
+      for (int i = 0; i < n; i++) {
+        const vec2 u = a + (b - a) * ((float)i / n), v = a + (b - a) * ((i + 1.f) / n);
+        addTile(TK_CITY_EDGE, style, 0, std::min(u.x, v.x) - 2, std::max(u.x, v.x) + 2,
+                std::min(u.y, v.y) - 2, std::max(u.y, v.y) + 2);
+        tile.back()->edge0 = u;
+        tile.back()->edge1 = v;
+      }
+    };
+    for (int i = 0; i < CITY_EDGE_COUNT; i++) {
+      const vec2 a = CITY_LIMIT[i], b = CITY_LIMIT[(i + 1) % CITY_EDGE_COUNT], d = b - a;
+      std::vector<float> t{0.f, 1.f};
+      if (d.x != 0)
+        for (float x : {NJ_SHORE, SHORE_W, SHORE_E}) {
+          const float j = (x - a.x) / d.x;
+          if (j > 0 && j < 1) t.push_back(j);
+        }
+      std::sort(t.begin(), t.end());
+      for (size_t j = 0; j + 1 < t.size(); j++) {
+        const vec2 m = a + d * ((t[j] + t[j + 1]) * .5f);
+        const int style = inRiver(m.x) ? 0 : m.x < NJ_SHORE ? 3 : (i >= 3 && i <= 5) ? 2 : 1;
+        boundary(a + d * t[j], a + d * t[j + 1], style);
+      }
+    }
+    // The FDR's two stubs close beyond the turnaround nodes, not across the live lanes.
+    boundary({EDR_X - EDR_HW - 1.5f, -1003}, {EDR_X + EDR_HW + 1.5f, -1003}, 4);
+    boundary({EDR_X + EDR_HW + 1.5f, 1082}, {EDR_X - EDR_HW - 1.5f, 1082}, 4);
     addTile(TK_WATER, 0, 0, MAP_X0 - 1500, MAP_X1 + 1500, MAP_Z0 - 1500, MAP_Z1 + 1500);
   }
   static void buildNear(const Tile &t, Kit &k) {
@@ -28042,6 +28170,9 @@ struct World {
         break;
       case TK_JERSEY:
         k.jerseyNear(t.x0, t.x1, t.z0, t.z1);
+        break;
+      case TK_CITY_EDGE:
+        k.cityBoundary(t.edge0, t.edge1, t.a, true);
         break;
       default:
         break;
@@ -28072,6 +28203,9 @@ struct World {
         break;
       case TK_JERSEY:
         k.jerseyFar(t.x0, t.x1, t.z0, t.z1);
+        break;
+      case TK_CITY_EDGE:
+        k.cityBoundary(t.edge0, t.edge1, t.a, false);
         break;
       case TK_WATER:
         k.waterFar();
@@ -28274,13 +28408,18 @@ struct World {
     const int n = (int)tile.size(), PART = 90;  // a part at a time, so that the next one finds the memory of the last
     for (int a = 0; a < n; a += PART) {
       std::vector<Cooked> far(std::min(PART, n - a));
+      std::vector<std::vector<ParkedArt>> parked(far.size());
       parallel((int)far.size(), [&](int i) {
         Kit k;
+        k.recordParking = true;
         buildFar(*tile[a + i], k);
         far[i] = cook(k.mesh, 128);
+        parked[i] = std::move(k.parking);
       });
-      for (size_t i = 0; i < far.size(); i++)
+      for (size_t i = 0; i < far.size(); i++) {
         if (!far[i].i.empty()) tile[a + i]->far.commit(far[i]);
+        parking.insert(parking.end(), parked[i].begin(), parked[i].end());
+      }
       show(.56f + .16f * std::min(n, a + PART) / n);
     }
     workers = std::max(2, std::min(6, (int)std::thread::hardware_concurrency() - 3));
@@ -28400,19 +28539,21 @@ enum EvType {
   EV_NEARMISS,
   EV_AIR,
   EV_CASH,
-  EV_COP_HIT
+  EV_COP_HIT,
+  EV_VEH_ATTACK
 };
 struct Event {
   int type;
   vec3 p;
   float mag;
   int who, by;
+  uint32_t gen = 0;
 };  // who: vehicle, pedestrian or prop index; by: 0 the player, -1 nobody in particular, else a DriverKind. mag: closing speed, points, seconds or dollars as
     // fits the type
 struct EventBus {
   std::vector<Event> now, last;
-  void push(int t, vec3 p, float mag = 0, int who = -1, int by = -1) {
-    if (now.size() < 256) now.push_back({t, p, mag, who, by});
+  void push(int t, vec3 p, float mag = 0, int who = -1, int by = -1, uint32_t gen = 0) {
+    if (now.size() < 256) now.push_back({t, p, mag, who, by, gen});
   }
   void flip() {
     last.swap(now);
@@ -28420,6 +28561,28 @@ struct EventBus {
   }
 };  // read `last`
 static EventBus gEvents;
+
+// One acoustic fact for the whole street, independent of the player's audio volume,
+// camera, or who deserves blame. AIR is a source in the open air, not another floor.
+struct StreetGunSound {
+  static constexpr int AIR = -2;
+  static float strength(const Event &e, vec3 ear) {
+    if (e.type != EV_SHOT || e.mag <= 0) return 0;
+    const float gain = clampf(e.mag, .1f, 1.25f), reach = 92.f * gain;
+    const vec3 d = ear - e.p;
+    const float d2 = dot(d,d);
+    if (d2 >= reach * reach) return 0;
+    float level = (1.f - sqrtf(d2) / reach) * gain;
+    if (e.who != AIR) level *= 1.f - .92f * smooth(4.f, 11.f, fabsf(d.y));
+    if (level > .04f && d2 > 3.f && !W.sol.empty() && !W.cell.empty() && !W.clear(e.p, ear))
+      level *= .52f; // audible around a close corner, not across several blocks
+    return sat(level);
+  }
+  static float trait(uint32_t id, uint32_t salt) {
+    Rng roll(id ^ salt);
+    return roll.f(); // stable for this lifetime, never a new lottery on every frame/burst
+  }
+};
 
 // After dark: pools of warm light under the lantern posts nearest the camera. The posts are baked into the tiles; each leaves an emitter of kind 5 at its bell.
 static void lanternLights(vec3 eye) {
@@ -31149,6 +31312,25 @@ struct Vehicle {  // PARKED and RAIL cars turn into SIM ones when something hits
   int dent = -1;
   long dentAt = 0;
   int driver = -1;
+  float driverHp = .68f, driverFlinch = 0, attackT = 0;
+  // Time since loss of control; negative before the first tick of this driver's reaction.
+  float coastAge = -1.f, coastSpan = 0.f, coastSide = 0.f;
+  bool attackGun = false, passengersOut = false;
+  uint16_t passengerDown=0;
+  float passengerDamage[16]={}; // transient hit state, keyed to this vehicle generation
+  uint16_t settlingSeats=0;float seatFallAt[16]={}, driverStartDuck=0;
+  float seatProgress(int seat,float time) const {
+    return settlingSeats&(1u<<seat) ? smooth(0.f,.54f,time-seatFallAt[seat]) : 1.f;
+  }
+  float displayedDuck(float time) const {
+    return driverDisabled() ? lerp(driverStartDuck,1.f,seatProgress(0,time)) :
+           driver>DR_PLAYER ? .6f*smooth(0,.38f,driverFlinch) : 0.f;
+  }
+  bool pendingDoorExit=false; uint16_t releaseSeats=0, calmReleaseSeats=0;
+  float boardingUntil = -1; // keep the chassis at the kerb during an ordinary seat handoff
+  uint16_t clearedSeats=0;
+  int16_t wornSeat[4] = {-1,-1,-1,-1}; // -1 procedural occupant; -2 empty; otherwise their wardrobe entry
+  bool driverDisabled() const { return driver > DR_PLAYER && driverHp <= 0; }
   int lane = -1;
   float laneS = 0, door = 0;
   float idle = 0;  // driver: -1 nobody, 0 the player, else a DriverKind; set: how far each node has bent for good; dent: newest shape in gDents, -1 when
@@ -31190,7 +31372,57 @@ struct VehS {
   uint32_t gen = 0, broken = 0, loose = 0;
   int lights = 0;
   int8_t driver = -1;
+  float driverDuck = 0;  // 0 at the wheel, 1 slumped; recorded for replay
+  bool passengersOut = false;
+  uint16_t passengerDown=0; // replay seat mask, not a career-save field
+  uint8_t seatRemain[16]={}; // 0 fully settled; only nonzero during a short constrained in-seat fall
+  uint16_t clearedSeats=0;
+  int16_t wornSeat[4] = {-1,-1,-1,-1};
 };
+// Sparse door events are keyed by both pool slot and vehicle generation. Keep finished events for replays.
+struct DoorTrip {
+  int car=-1, seat=0, panel=0, kind=0, footNpc=-1; float interrupted=1e30f;
+  uint32_t gen=0; bool ingress=false;
+  float at=0, delay=0, yaw=0, side=-1;
+  vec3 foot{}, local{}; Look who{};
+  float duration() const { return (VEH[kind].cls==VC_CAR ? 1.04f : .52f); }
+  float end() const { return std::min(interrupted,at+delay+duration()); }
+  float swing(float time) const {
+    const float t=time-at-delay;
+    return VEH[kind].cls!=VC_CAR||t<0 ? 0.f : smooth(.01f,.25f,t)*(1-smooth(.73f,1.04f,t));
+  }
+};
+struct DoorLedger {
+  std::vector<DoorTrip> events;
+  void reap(float now) {
+    events.erase(std::remove_if(events.begin(),events.end(),[&](const DoorTrip &d){return d.end()<now-34 || d.at>now+.1f;}),events.end());
+  }
+  template<class F> void visit(int car,uint32_t gen,float time,F f) const {
+    for(const auto &d:events) if(d.car==car && d.gen==gen && time>=d.at && time<d.end()) f(d);
+  }
+  bool busy(int car, uint32_t gen, int seat,float time) const {
+    bool found=false; visit(car,gen,time,[&](const DoorTrip& d){found|=d.seat==seat;}); return found;
+  }
+} static doorLedger;
+static const Look& seatedLook(int i);
+static void wearSeatedLook(int i);
+#define GRIDLOCK_DOOR_POSE_API 1
+static bool currentDoorHead(const Vehicle&,int,vec3&,int&,bool&,Skel *pose=nullptr);
+static void interruptDoor(Vehicle&,int);
+static bool supportedCabinPose(const Vehicle& c,const Skel& pose){
+  return c.s().cls==VC_CAR && fabsf(c.local(pose.j[J_PELVIS]).z)<=c.s().half.z*.83f;
+}
+static bool seatedNpc(const Vehicle&,int);
+// Integration point for disabled cabin passengers; an occupied but unconscious seat never walks out.
+static bool canWalkOutOfSeat(const Vehicle& c,int seat){return seat>=0 && seat<16 && (seat ? !(c.passengerDown & (1u<<seat)) : !c.driverDisabled());}
+
+static Look seatWho(const Vehicle&,int);
+enum StreetExitMood { STREET_EXIT_ANGRY, STREET_EXIT_FLEE, STREET_EXIT_CALM };
+static int alightLife(Vehicle&,int,int,float=0,float=0);
+
+static vec3 doorFoot(const Vehicle&,int,float=0);
+static float startDoor(Vehicle&,int,bool,const Look&,vec3,float,float=0,float=0);
+
 struct DebS {
   vec3 p;
   quat q;
@@ -32322,10 +32554,11 @@ struct CarBuild {
   }
   // Dashboard, wheel, floor and trims in the space between firewall x1 and rear wall x0. yd: top of the dash.
   void cockpit(float x1, float x0, float yd, float zw, Finish f, float yf = .27f, bool consoleOn = true) {
-    if (!hi) return;
-    vec3 st = s.seat;
+    const vec3 st = s.seat;
+    // The cockpit mesh is near-LOD only; its physical dimensions are not.
     o.floorY = yf;
     o.roofY = sh.roof(.4f, st.z / sh.d.roofW).y - .04f;
+    if (!hi) return;
     Pen k(&o.body);
     k.in = true;
     Finish fd = S(f.col * .62f, M_PLAIN, .75f), top = S(f.col * .42f, M_PLAIN, .85f);
@@ -34554,8 +34787,8 @@ struct CarArt {
   } husk[VK_N];  // burnt out: bare, rusting metal and ash
   Lod lod[VK_N][2];
   GpuMesh far[VK_N], mids[VK_N], guts[VK_N], lit[VK_N][LT_N], wheel[VK_N][3][3], helm, plate[CarSigns::PLATES], livery[VK_N][4], crack[VK_N][8], shard[VK_N][8],
-      sitter[2][CREW], crew;
-  Mesh shape[VK_N];  // mids: the middle version with glass and wheels baked in, one draw per car. sitter[0] holds a steering wheel, [1] rides along; crack,
+      sitter[VK_SPORTBIKE][2][CREW], crew;
+  Mesh shape[VK_N];  // mids: the middle version with glass and wheels baked in, one draw per car. each model's sitter[k][0] drives, [k][1] rides; crack,
                      // shard: windscreen, rear, left, right, then the four door windows
   vec3 pivot[VK_N][VP_N], mid[VK_N][VP_N],
       size[VK_N][VP_N];  // hinge, middle and half size of every part, in body axes. A flying piece (DebS) is drawn around its middle
@@ -34565,6 +34798,27 @@ struct CarArt {
     mat4 plate[2];
     int plateOn[2];
   } info[VK_N];
+  struct CabinTri {
+    vec3 a, e, f;
+    int part;
+  };
+  std::vector<CabinTri> window[VK_N], shell[VK_N];
+  void captureCabin(int k, const CarModel &m) {
+    auto add = [](std::vector<CabinTri> &out, const Mesh &mesh, int part, float minY) {
+      for (size_t i = 0; i + 2 < mesh.i.size(); i += 3) {
+        const vec3 a = mesh.v[mesh.i[i]].p, b = mesh.v[mesh.i[i + 1]].p, c = mesh.v[mesh.i[i + 2]].p;
+        if (std::max({a.y, b.y, c.y}) >= minY) out.push_back({a, b - a, c - a, part});
+      }
+    };
+    window[k].clear();
+    shell[k].clear();
+    for (int i = VP_GLASS_F; i <= VP_GLASS_RT; i++) add(window[k], m.pane[i], i, 0);
+    for (int i = 0; i < 4; i++) add(window[k], m.dpane[i], i & 1 ? VP_GLASS_RT : VP_GLASS_L, 0);
+    add(shell[k], m.body, -1, VEH[k].seat.y + .03f);
+    for (int i = VP_BUMP_F; i <= VP_DOOR_RR; i++) add(shell[k], m.part[i], i, VEH[k].seat.y + .03f);
+    info[k] = {m.helm, m.head, m.tail, m.helmR, m.helmTilt, m.floorY, m.roofY, {m.plate[0], m.plate[1]}, {m.plateOn[0], m.plateOn[1]}};
+    if (k >= 0 && k < VK_SPORTBIKE) cacheSeatRigs(k);
+  }
   int wheels[VK_N] = {};  // wheels: how many designs a kind comes with
   static void wheelsFor(int k, std::vector<int> &w) {
     static const std::vector<int> t[] = {{WS_COVER, WS_POLICE},
@@ -34628,6 +34882,7 @@ struct CarArt {
         g.whole.upload(w);
         if (!p.i.empty()) g.glass.upload(p);
         if (l) {
+          captureCabin(k, m);
           addMesh(w, p);
           for (int i = 0; i < 4; i++) {
             Mesh t = q.w[0][1];
@@ -34690,7 +34945,6 @@ struct CarArt {
           shard[k][i].upload(printed(a, i < 2, CarSigns::shard));
         }
       }
-      info[k] = {m.helm, m.head, m.tail, m.helmR, m.helmTilt, m.floorY, m.roofY, {m.plate[0], m.plate[1]}, {m.plateOn[0], m.plateOn[1]}};
     }
     {
       Mesh m;
@@ -34719,13 +34973,17 @@ struct CarArt {
       }
       helm.upload(m);
     }
-    for (int c = 0; c < CREW; c++)
-      for (int e = 0; e < 2; e++) {
-        Mesh m;
-        MB b(&m);
-        drawPerson(b, sit(info[VK_CAB], VEH[VK_CAB].seat, 0, e), crewLook(c * 31 + 5, c == CREW - 1 ? DR_COP : DR_CIVIL), 2);
-        for (auto &v : m.v) v.p -= VEH[VK_CAB].seat;
-        sitter[e][c].upload(m);
+    for (int k = 0; k < VK_SPORTBIKE; ++k)
+      for (int e = 0; e <= (k == VK_CAB || k == VK_POLICE || k == VK_BUS); ++e) {
+        const int slot = proxySeat(k, e);
+        const Skel pose = seatPose(k, slot, 0);
+        for (int c = 0; c < CREW; ++c) {
+          Mesh m; MB b(&m);
+          drawPerson(b, pose, crewLook(c * 31 + 5, c == CREW - 1 ? DR_COP : DR_CIVIL), 2);
+          // Register the instance to the same fitted head as its animated, near-camera version.
+          for (auto &v : m.v) v.p -= pose.j[J_HEAD];
+          sitter[k][e][c].upload(m);
+        }
       }
     for (int i = 0; i < CarSigns::PLATES; i++) {
       Mesh m;
@@ -34776,8 +35034,8 @@ struct CarArt {
     return a;
   }  // grime thrown up along the sills
   // Joints of someone sitting in a car, in body axes. steer: angle of the steering wheel; ride: a passenger, hands in the lap.
-  static Skel sit(const Info &f, vec3 hip, float steer, bool ride) {
-    float rec = .30f;
+  static Skel sit(const Info &f, vec3 hip, float steer, bool ride, float handReach=.49f, float seatBack=.30f) {
+    float rec = seatBack;
     while (rec < .54f && hip.y + .36f * cosf(rec) + .45f > f.roofY) rec += .04f;
     hip.y = std::min(hip.y, f.roofY - .36f * cosf(rec) - .45f);
     BodyIn b;
@@ -34788,7 +35046,7 @@ struct CarArt {
       for (int i = 0; i < 4; i++) {
         const vec3 rim = f.helm + vec3{sinf(f.helmTilt) * .32f * f.helmR - .03f, cosf(f.helmTilt) * .32f * f.helmR, f.helmR},
                    sh = hip + b.spine * .36f + norm(b.spine + b.up * .5f) * .085f + vec3{0, 0, .185f};
-        hip.x += clampf(len(rim - sh) - .49f, 0, .08f);
+        hip.x += clampf(len(rim - sh) - handReach, 0, .08f);
       }
     b.pelvis = hip;  // near enough to hold the wheel
     b.look = norm(vec3{1, -.06f, ride ? .3f : 0});
@@ -34808,6 +35066,106 @@ struct CarArt {
       (q ? b.elbR : b.elbL) = {-.3f, -1, o * .7f};
     }
     return solveBody(b);
+  }
+  // Only inhabited slots need a rig: driver, optional front passenger, rear cab fares and the city bus benches.
+  struct SeatRig { vec3 hip{}, head{}; float lid = 0; } seats[VK_SPORTBIKE][16]{};
+  static int seatCount(int k) { return k == VK_BUS ? 16 : 4; } // driver plus real mission/squad passengers, when occupied
+  static int proxySeat(int k, int passengers) { return !passengers ? 0 : k == VK_BUS ? 2 : k == VK_CAB ? 3 : 1; }
+  static vec3 seatAnchor(int k, int index) {
+    vec3 h = VEH[k].seat;
+    if (k == VK_SPORT) h.y -= .10f; // actual bucket cushion fitted by CarBuild::sport()
+    if (!index) return h;
+    if (index == 1) { h.z = -h.z; return h; }
+    if (k == VK_BUS) {
+      const int q = index - 2;
+      return {q > 9 ? -3.95f - .75f * (q & 1) : 3.0f - .80f * (q / 2),
+              q > 9 ? 1.38f : 1.0f, (q & 1 ? .74f : -.74f) + (q % 3 - 1) * .2f};
+    }
+    return {-.75f,.577f,index & 1 ? .34f : -.34f};
+  }
+  // BodySkin is also the source of the visible sheetmetal and the front/back/side glass.
+  // Invert its surfaced roof in body-space, falling onto a windscreen or side window past the gutter.
+  static float ceilingAt(const BodySkin &skin, float x, float z) {
+    z = fabsf(z);
+    auto roof = [&](float t) {
+      const float w = skin.G(t,1).z;
+      return skin.roof(t,clampf(z/std::max(.01f,w),0,1));
+    };
+    auto height = [&](auto surface, bool descending) {
+      float a=0, b=1;
+      for (int i=0;i<13;++i) {
+        const float m=(a+b)*.5f;
+        if ((surface(m).x > x) == descending) a=m; else b=m;
+      }
+      return surface((a+b)*.5f).y;
+    };
+    const vec3 front=roof(0), rear=roof(1);
+    float y;
+    if (x<=front.x && x>=rear.x) y=height(roof,true);
+    else {
+      const bool back=x<rear.x;
+      auto glass=[&](float t) {
+        const float w=skin.G(back?1.f:0.f,t).z;
+        return skin.screen(back,clampf(z/std::max(.01f,w),0,1),t);
+      };
+      y=height(glass,!back);
+    }
+    auto side=[&](float t) { return skin.G(clampf(skin.sX(x,x,t),0,1),t); };
+    if (z>side(1).z) {
+      float a=0,b=1;
+      for(int i=0;i<13;++i){const float m=(a+b)*.5f; if(side(m).z>=z)a=m;else b=m;}
+      y=std::min(y,side((a+b)*.5f).y);
+    }
+    return y;
+  }
+  static constexpr float CROWN = .212f; // full head, hair and tall hats above J_HEAD, including the proxy geometry
+  void cacheSeatRigs(int k) {
+    const BodySkin skin(CarBuild::defOf(k));
+    for (int i=0;i<seatCount(k);++i) {
+      auto &r=seats[k][i];
+      r.hip=seatAnchor(k,i); r.lid=info[k].roofY;
+      // The centre of a helmet/brim is not enough on a sloping sports-car windscreen.
+      // Recline first, then settle the hips only as far as necessary, keeping the hands on the wheel.
+      for (int n=0;n<3;++n) {
+        const Skel p=seatPose(k,i,0);
+        const vec3 h=p.j[J_HEAD];
+        // A cap brim is wide but low; only the centre of the crown needs its full height.
+        // A rectangular bound on a slanted windscreen puts the driver's eyes below the window sill.
+        float lid=info[k].roofY;
+        for(float x:{-1.f,-.5f,0.f,.5f,1.f}) for(float z:{-1.f,-.5f,0.f,.5f,1.f}) {
+          const float r2=x*x+z*z;
+          if(r2>1.3f) continue;
+          const float shell=ceilingAt(skin,h.x+x*(x>0?.19f:.15f),h.z+z*.135f);
+          const float dome=.085f+(CROWN-.085f)*sqrtf(std::max(0.f,1.f-r2));
+          lid=std::min(lid,shell-.026f-dome+CROWN);
+        }
+        r.lid=lid;
+        const float over=h.y+CROWN-lid;
+        if(over>0) r.hip.y=std::min(r.hip.y,p.j[J_PELVIS].y-over-.002f);
+      }
+      r.head=seatPose(k,i,0).j[J_HEAD];
+    }
+  }
+  Skel seatPose(int k,int i,float steer) const {
+    const SeatRig &r=seats[k][i]; Info f=info[k];
+    if (r.lid>0) f.roofY=r.lid;
+    // People can extend their arms to the real rim. Dragging their hips toward the dashboard
+    // to maintain a rigidly short arm reach instead puts the head under the sloping windscreen.
+    return sit(f,r.lid>0?r.hip:seatAnchor(k,i),steer,i!=0,.55f,k==VK_SPORT?.47f:k==VK_MUSCLE?.37f:.30f);
+  }
+  vec3 seatShift(int k,int i,const vec3 *dn) const {
+    if(!dn) return {};
+    const SeatRig &r=seats[k][i];
+    vec3 shift=latticeAt(VEH[k],dn,r.lid>0?r.hip:seatAnchor(k,i));
+    if(r.lid<=0) return shift;
+    float lid=r.lid+shift.y;
+    for(float dx:{-.15f,.15f}) for(float dz:{-.12f,.12f}) {
+      auto def=latticeAt(VEH[k],dn,{r.head.x+dx,r.lid+.04f,r.head.z+dz});
+      float slide=fabsf(def.x-shift.x)+fabsf(def.z-shift.z);
+      lid=std::min(lid,r.lid+def.y-.65f*slide);
+    }
+    shift.y-=std::max(0.f,r.head.y+shift.y+CROWN-lid);
+    return shift;
   }
   static Look crewLook(uint32_t gen, int driver) {  // who drives this one: nothing that would not fit under a roof
     Rng r(gen * 7 + 3);
@@ -34844,11 +35202,21 @@ struct CarArt {
   static vec3 hub(int k, int i, float susp) { return wheelHub(k, i, susp, nullptr); }
 };
 static CarArt carArt;
+static Look stockDriverLook(uint32_t gen,int role) {
+  if(role==DR_PLAYER) return skaterLook();
+  const int c=role==DR_COP?CarArt::CREW-1:((gen*2654435761u)>>8)%(CarArt::CREW-1);
+  return CarArt::crewLook(c*31+5,c==CarArt::CREW-1?DR_COP:DR_CIVIL);
+}
 // Joints of a car's driver in the world, from the snapshot alone.
 static Skel driverSkel(const VehS &o) {
-  Skel k = CarArt::sit(carArt.info[o.kind], VEH[o.kind].seat, o.steer * 3, false);
-  vec3 push{0, 0, 0};
-  if (o.dent >= 0) push = latticeAt(VEH[o.kind], gDents.d[o.dent].d, VEH[o.kind].seat);
+  Skel k = carArt.seatPose(o.kind, 0, o.steer * 3);
+  const vec3 push = carArt.seatShift(o.kind, 0, o.dent < 0 ? nullptr : gDents.d[o.dent].d);
+  if (o.driverDuck > 0) {
+    for (int i : {J_CHEST, J_NECK, J_HEAD, J_LOOK, J_SHL, J_SHR, J_ELL, J_ELR}) {
+      k.j[i].x += o.driverDuck * .13f;
+      k.j[i].y -= o.driverDuck * (i == J_HEAD || i == J_NECK || i == J_LOOK ? .29f : .16f);
+    }
+  }
   for (auto &j : k.j) j = o.p + qrot(o.q, j + push);
   return k;
 }
@@ -34941,7 +35309,8 @@ enum PMode {
   PM_BIKE,
   PM_RAGDOLL,
   PM_SWIM,
-  PM_ENTER
+  PM_ENTER,
+  PM_PASSENGER  // NPC owns and drives the cab. Live hero.veh remains -1; snapshots can reference the cab for the camera.
 };  // PM_BIKE: motorcycles and bicycles. PM_ENTER: climbing in or out, nobody steers
 struct NpcS {
   vec3 p;
@@ -34969,7 +35338,9 @@ struct RagS {
   int16_t npc = -1;
   Skel k;
 };                                                 // a limp body: npc is the slot in Snap::npc it belongs to
-static const int RAG_N = 10, RAG_ALL = RAG_N + 6;  // the last ones are the police module's too
+// Every independently visible actor can be falling at once. The recorder already delta-stores
+// unchanged entries; an unused skeleton does not consume per-frame joint storage.
+static const int RAG_N = NPC_N, RAG_ALL = NPC_ALL;
 struct LawS {
   vec3 p, beam;
   quat q;
@@ -34997,6 +35368,10 @@ enum PoseKind {
 struct Snap {
   float t = 0, hour = 17;
   Skel sk;
+  // A passenger entry belongs to the snap, not global render state: replay stays in sync.
+  float cabRearSwing = 0;
+  float itemSpring = 0; // presentation spring, carried by snapshots so replay poses match
+  bool cabBoarding = false;
   vec3 boardP;
   quat boardQ;
   vec3 pos, vel, up{0, 1, 0};
@@ -35017,6 +35392,8 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
   float jump = len(a.pos - b.pos) > 6 ? 1.f : t;
   o.t = lerp(a.t, b.t, t);
   o.hour = n.hour;
+  o.cabBoarding = n.cabBoarding;
+  o.cabRearSwing = a.veh == b.veh ? lerp(a.cabRearSwing,b.cabRearSwing,t) : n.cabRearSwing;
   for (int i = 0; i < J_N; i++) o.sk.j[i] = lerp(a.sk.j[i], b.sk.j[i], jump);
   o.boardP = lerp(a.boardP, b.boardP, jump);
   o.boardQ = qlerp(a.boardQ, b.boardQ, t);
@@ -35029,6 +35406,7 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
   o.mode = n.mode;
   o.veh = n.veh;
   o.item = n.item;
+  o.itemSpring = (a.item & 15) == (b.item & 15) ? lerp(a.itemSpring,b.itemSpring,t) : n.itemSpring;
   o.aim = lerp(a.aim, b.aim, t);
   for (int i = 0; i < NPC_ALL; i++) {
     const NpcS &x = a.npc[i], &y = b.npc[i];
@@ -35046,8 +35424,9 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
       z.talk = lerp(x.talk, y.talk, k);
       z.clap = lerp(x.clap, y.clap, k);
       z.gaze = lerp(x.gaze, y.gaze, k);
-      z.a = lerp(x.a, y.a, k);
-      z.b = lerp(x.b, y.b, k);
+      // Pose parameters have different meanings. A ragdoll's 'a' is an object ID, not a blend weight.
+      // Interpolating a standing actor's old pitch with it briefly drew another body (or the origin).
+      if(x.pose==y.pose && y.pose!=PK_RAGDOLL) {z.a=lerp(x.a,y.a,k);z.b=lerp(x.b,y.b,k);}
       z.pet = lerp(x.pet, y.pet, k);
       z.petYaw = lerpAng(x.petYaw, y.petYaw, k);
       z.petPh = lerp(x.petPh, y.petPh, k);
@@ -35071,6 +35450,7 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
     z.p = lerp(x.p, y.p, t);
     z.q = qlerp(x.q, y.q, t);
     z.steer = lerp(x.steer, y.steer, t);
+    if (x.driver == y.driver) z.driverDuck = lerp(x.driverDuck, y.driverDuck, t);
     z.spinF = lerp(x.spinF, y.spinF, t);
     z.spinR = lerp(x.spinR, y.spinR, t);
     for (int k = 0; k < 4; k++) z.susp[k] = lerp(x.susp[k], y.susp[k], t);
@@ -35099,14 +35479,25 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
   }
   for (int i = 0; i < RAG_ALL; i++) {
     const RagS &x = a.rag[i], &y = b.rag[i];
+    if(y.npc<0){o.rag[i].npc=-1;continue;}
     o.rag[i] = y;
-    if (x.npc == y.npc && y.npc >= 0 && len(x.k.j[0] - y.k.j[0]) < 3)
+    if (x.npc == y.npc && y.npc < NPC_ALL && a.npc[y.npc].id==b.npc[y.npc].id && len(x.k.j[0] - y.k.j[0]) < 3)
       for (int j = 0; j < J_N; j++) o.rag[i].k.j[j] = lerp(x.k.j[j], y.k.j[j], t);
   }
 }
 
 // The player, as every other system sees them. p, v and yaw are right in every mode.
-enum Weapon { WP_FISTS, WP_BAT, WP_PISTOL, WP_SMG, WP_N };
+// Append only: the numeric slots are persisted in existing careers and replay snapshots.
+enum Weapon { WP_FISTS, WP_BAT, WP_PISTOL, WP_SMG, WP_RIFLE, WP_RPG, WP_N };
+static bool twoHandItem(int w) { return w == WP_SMG || w == WP_RIFLE || w == WP_RPG; }
+static float handTip(int w) { return w == WP_RPG ? .62f : w == WP_RIFLE ? .70f : w == WP_SMG ? .40f : .20f; }
+static_assert(WP_FISTS == 0 && WP_SMG == 3 && WP_N <= 16 && K_6-K_1+1 == WP_N, "keep save/replay and direct slot keys compatible");
+// Deliberately never serialized: the first cheat protects the career checkpoint and
+// turns this run into a temporary sandbox. Opening/closing the panel alone is inert.
+struct Sandbox {
+  bool active = false;
+  bool unlimitedAmmo = false, invulnerable = false, endlessStamina = false;
+} static sandbox;
 struct Hero {
   PMode mode = PM_BOARD;
   vec3 p{-33, 0, -1}, v;
@@ -35116,14 +35507,14 @@ struct Hero {
   long cash = 40;
   float heat = 0;
   int weapon = WP_FISTS, ammo[WP_N] = {};
-  bool has[WP_N] = {true, false, false, false};
+  bool has[WP_N] = {true};
   bool dead = false, busted = false;
   float deadT = 0, aim = 0;
   vec3 look{1, 0, 0};  // heat: 0..5 stars; look: where the camera points
   int stars() const { return (int)ceilf(heat - .01f); }
   bool riding() const { return mode == PM_CAR || mode == PM_BIKE; }
   void hurt(float a) {
-    if (dead) return;
+    if (dead || sandbox.invulnerable) return;
     float s = std::min(armor, a * .7f);
     armor -= s;
     hp -= a - s;
@@ -35146,7 +35537,7 @@ struct Particle {
   float grav, drag, rot;
 };
 struct Fx {
-  enum { DROP, VAPOUR, SPARK, LEAF, JET, SHEET, FLAME, MARK, SHADE, CRUMBS };  // matches the particle shader
+  enum { DROP, VAPOUR, SPARK, LEAF, JET, SHEET, FLAME, MARK, SHADE, CRUMBS, BLOOD_PRINT, BLOOD_FLECK, COMET_HALO };  // matches the particle shader
   std::vector<Particle> ps;
   Rng r{321};
   float acc[16] = {};
@@ -35172,7 +35563,7 @@ struct Fx {
 
   // ---- effects other systems ask for ----
   // Each request goes into a log with its moment and its own random seed, so that the cinematic replay shows the same sparks again.
-  enum Ask { A_BURST, A_SMOKE, A_FIRE, A_SPARKS, A_SHARDS, A_SPLASH, A_BOOM, A_FLASH, A_TYRE, A_DUST, A_EXHAUST, A_WAKE };
+  enum Ask { A_BURST, A_SMOKE, A_FIRE, A_SPARKS, A_SHARDS, A_SPLASH, A_BOOM, A_FLASH, A_TYRE, A_DUST, A_EXHAUST, A_WAKE, A_COMET_LAUNCH, A_COMET_TRAIL, A_COMET_BLOOM };
   struct Call {
     float t;
     int what, n, kind;
@@ -35311,6 +35702,44 @@ struct Fx {
         shine(p + vec3{0, 1.6f, 0}, vec3{13, 6.2f, 2.2f} * k, 32 * k, .7f);
         break;
       }
+      // Three art cues rather than a second simulation. The same seeded calls
+      // are reconstructed by replay; every particle/light has a bounded life.
+      case A_COMET_LAUNCH: {
+        add(p, v*1.2f, .115f,.07f,.47f,{1.f,.72f,.28f},.84f,COMET_HALO,0);
+        add(p+v*.08f,v*3.1f,.10f,.13f,.23f,{1,.84f,.52f},.85f,FLAME,0);
+        for(int i=0;i<8;i++){
+          vec3 a=r.dir(); vec3 lateral=projPlane(a,v);
+          add(p+v*.05f+lateral*.09f,lateral*1.16f+v*r.r(.18f,.7f),r.r(.30f,.58f),.055f,r.r(.18f,.30f),
+              {.87f,.78f,.73f},.35f,VAPOUR,-.38f,1.3f);
+        }
+        shine(p+v*.13f,{3.4f,1.6f,.39f},5.7f,.12f);
+        break;
+      }
+      case A_COMET_TRAIL: { // a warm moving bead, two-tone ink wisps sampled along the travelled span
+        vec3 span=p-v, d=norm(span);
+        if(len(span)<.0001f)break;
+        add(p,d*26,.065f,.095f,.035f,{8.2f,5.2f,1.9f},1,SPARK,0);
+        add(p,d*20,.072f,.090f,.048f,{1,.85f,.48f},.93f,FLAME,0);
+        for(int i=0;i<3;i++){
+          vec3 at=lerp(v,p,(i+.5f)/3.f);
+          vec3 off=r.dir()*.025f;
+          add(at+off,off*2.7f+vec3{.07f,.23f,.025f},r.r(.58f,.91f),.095f,r.r(.24f,.37f),
+              i==1?vec3{.49f,.50f,.62f}:vec3{.88f,.80f,.70f},i==1?.38f:.44f,VAPOUR,-.36f,.55f);
+        }
+        break;
+      }
+      case A_COMET_BLOOM: { // one expanding paint-ring, then the crowd can read the street through the fading ash
+        vec3 high=p+vec3{0,.23f,0};
+        add(high,{0,.20f,0},.41f,.42f,3.8f,{1.f,.72f,.31f},.92f,COMET_HALO,0);
+        for(int i=0;i<13;i++){
+          float a=TAU*(i+r.r(-.13f,.13f))/13.f;
+          vec3 fan{cosf(a),r.r(.16f,.81f),sinf(a)};
+          add(high+fan*.53f,fan*r.r(3.f,5.7f),r.r(.24f,.54f),.07f,.018f,{8.f,5.2f,2.1f},.82f,SPARK,1.3f,1.7f);
+          add(high+fan*.5f,fan*r.r(.7f,1.8f)+vec3{.08f,.52f,-.04f},r.r(1.3f,2.2f),.20f,r.r(.55f,1.05f),
+              i%3==0?vec3{.58f,.54f,.64f}:vec3{.65f,.58f,.51f},.43f,VAPOUR,-.46f,1.1f);
+        }
+        break;
+      }
       case A_FLASH:
         add(p + v * .07f, v * 2.5f, .055f, .10f, .17f, {1, .78f, .4f}, 1, FLAME, 0);
         add(p + v * .2f, v * 5.f, .045f, .05f, .10f, {1, .7f, .3f}, 1, FLAME, 0);
@@ -35404,6 +35833,115 @@ struct Fx {
   void skid(vec3 a, vec3 b, float w, float k, int surf = SF_ASPHALT) {
     mark(a, b, w, k, surf, 0);
   }  // tyre mark from a to b on the ground, k 0..1 darkness; joins onto the one that ended at a
+
+  // Compact, abstract contact effects. The fixed ring is independent of tyre marks, particle budgets,
+  // gameplay RNG, the event stream and saves. Time-stamped geometry can also be drawn correctly on replay.
+  static constexpr int INK_MAX = 96, INK_DASHES = 5;
+  static constexpr float INK_LIFE = 85.f, INK_FADE = 55.f;
+  struct InkHit {
+    vec3 at{}, center{}, normal{}, u{}, v{}, speed[INK_DASHES]{};
+    float t = 0, deposit = -1, scale = 0, variant = 0;
+  };
+  std::array<InkHit, INK_MAX> inkHits{};
+  int inkCount = 0, inkNext = 0;
+  uint32_t inkSerial = 0;
+  bool bloodOn = true;
+  void setBlood(bool on) { bloodOn = on; if (!on) inkCount = inkNext = 0; }
+  static float printOpacity(const InkHit &h, float now) {
+    const float age = now - h.t;
+    if (h.deposit < 0 || age <= h.deposit || age >= INK_LIFE) return 0;
+    return .94f * smooth(h.deposit, h.deposit + .10f, age) * (1.f - smooth(INK_FADE, INK_LIFE, age));
+  }
+  static void inkAxes(InkHit &h, vec3 n, vec3 u, float angle, float radius) {
+    u = norm(projPlane(u, n)); const vec3 v = cross(u, n);
+    h.u = (u * cosf(angle) + v * sinf(angle)) * radius;
+    h.v = (v * cosf(angle) - u * sinf(angle)) * (radius * .77f);
+    h.normal = n;
+  }
+  static bool wetInk(vec3 p) {
+    return p.y < waterY(p.x,p.z) + .015f ||
+        (W.fountainR>.15f && p.y < W.fountainY && len(flat(p-W.fountain)) < W.fountainR-.12f);
+  }
+  static bool inkGround(InkHit &h, vec3 p, vec3 along, float angle, float radius) {
+    const Ground g = W.ground(p.x,p.z,h.at.y+.045f);
+    p.y = g.y;
+    if (g.n.y<.45f || g.surf==SF_WATER || h.at.y-p.y>2.65f || h.at.y-p.y<-.05f || wetInk(p) ||
+        (g.id>=0 && W.sol[g.id].prop>=0)) return false;
+    inkAxes(h,g.n,along,angle,radius);
+    // Don't bridge a kerb, overhang, ledge or water's edge: test the patch footprint as well as its centre.
+    for (int j=0;j<4;j++) {
+      const vec3 c=p+h.u*(j&1?.88f:-.88f)+h.v*(j&2?.78f:-.78f);
+      const Ground under=W.ground(c.x,c.z,c.y+.20f);
+      if (fabsf(under.y-c.y)>.055f || dot(under.n,g.n)<.95f || under.surf==SF_WATER || wetInk(c) ||
+          (under.id>=0 && W.sol[under.id].prop>=0)) return false;
+    }
+    h.center=p+g.n*.012f; h.deposit=.06f+.082f*sqrtf(std::max(0.f,h.at.y-p.y));return true;
+  }
+  static bool inkWall(InkHit &h, vec3 along, float angle, float radius) {
+    int id=-1; const float d=W.ray(h.at,along,1.15f,true,&id);
+    if (id<0 || d<.035f) return false;
+    const Solid &s=W.sol[id];vec3 p=h.at+along*d;vec2 out;
+    if (s.prop>=0 || s.thin || (s.t!=SOL_BOX && s.t!=SOL_POLY) || !s.push(p.x,p.z,.04f,out) || len(out)<.002f) return false;
+    vec3 n=norm(vec3{out.x,0,out.y});
+    if (dot(n,along)>-.32f || wetInk(p)) return false;
+    inkAxes(h,n,cross(vec3{0,1,0},n),angle,radius*.86f);
+    // Four short, perpendicular samples must land on this very face; narrow signs/poles and edges are not canvases.
+    for (int j=0;j<4;j++) {
+      vec3 c=p+h.u*(j&1?.88f:-.88f)+h.v*(j&2?.78f:-.78f);int same=-1;
+      const float t=W.ray(c+n*.075f,-n,.14f,true,&same);
+      if (same!=id || fabsf(t-.075f)>.022f) return false;
+    }
+    h.center=p+n*.016f;h.deposit=.025f+.065f*d;return true;
+  }
+  void bloodHit(vec3 at, vec3 force, float lost, bool exposed=true) {
+    if (!bloodOn || past || !(lost>0.f)) return;
+    InkHit &h=inkHits[inkNext];h=InkHit();
+    inkNext=(inkNext+1)%INK_MAX;inkCount=std::min(inkCount+1,INK_MAX);
+    Rng own(++inkSerial);h.t=gTime;h.at=at;h.scale=.80f+.28f*sat(lost*1.5f);h.variant=float(own.i(241)+1);
+    vec3 dir=norm(flat(force));
+    const bool directed=len(dir)>.5f;
+    if (!directed) { const float a=own.r(0,TAU);dir={cosf(a),0,sinf(a)}; }
+    vec3 side={-dir.z,0,dir.x};
+    for (int j=0;j<INK_DASHES;j++)
+      h.speed[j]=dir*own.r(-.48f,1.28f)+side*own.r(-1.85f,1.85f)+vec3{0,own.r(.18f,1.24f),0};
+    if (!exposed || W.cell.empty()) return; // interior hits do not leave world marks through car floors
+    const float radius=own.r(.44f,.56f)*h.scale, twist=own.r(-.87f,.87f);
+    if (directed && inkWall(h,dir,twist,radius)) return;
+    vec3 p=at+dir*own.r(.12f,.33f)+side*own.r(-.13f,.13f);
+    if (!inkGround(h,p,dir,twist,radius)) inkGround(h,at,dir,twist,radius*.65f);
+  }
+  void drawInk(const View &view, vec3 f, vec3 rt, vec3 up, bool prints) {
+    if (!bloodOn) return;
+    static const float uv[4][2]={{-1,-1},{1,-1},{1,1},{-1,1}};
+    for (int i=0;i<inkCount;++i) {
+      const InkHit &h=inkHits[i];const float age=gTime-h.t;
+      if (prints) {
+        const float alpha=printOpacity(h,gTime); if (alpha<=.002f) continue;
+        vec3 e=h.center-view.eye;float ds=dot(e,e);
+        if(ds>68.f*68.f || dot(e,f)<-.8f || dot(e,h.normal)>.055f)continue;
+        // A small bounded normal offset copes with depth precision without pulling marks visibly off the surface.
+        vec3 c=h.center+h.normal*std::min(.012f,sqrtf(ds)*.00022f);
+        const vec3 p[4]={c-h.u-h.v,c+h.u-h.v,c+h.u+h.v,c-h.u+h.v};
+        quad(0,p,uv,{.103f,.012f,.020f},alpha,BLOOD_PRINT,h.variant,0);
+        for(int k:{0,1,2,0,2,3})R.parts.push_back(qs.back().v[k]);
+        qs.pop_back();
+      } else {
+        const vec3 e=h.at-view.eye; if(age<0 || age>.38f || dot(e,e)>58.f*58.f || dot(e,f)<-.5f)continue;
+        for(int j=0;j<INK_DASHES;j++){
+          const float end=.245f+.031f*j; if(age>=end)continue;
+          vec3 vel=h.speed[j],p=h.at+vel*(age+.027f)+vec3{0,-2.8f*age*age,0};
+          float d=dot(p-view.eye,f); if(d<.12f)continue;
+          vec3 u=rt*dot(vel,rt)+up*dot(vel+vec3{0,-5.6f*age,0},up);
+          u=len(u)>.04f?norm(u):rt;
+          const float rad=(.038f+.007f*(j%3))*h.scale;
+          vec3 a=u*(rad*1.50f),b=norm(cross(f,u))*rad;
+          const vec3 p4[4]={p-a-b,p+a-b,p+a+b,p-a+b};
+          quad(d,p4,uv,j%2?vec3{.47f,.024f,.041f}:vec3{.32f,.013f,.027f},
+               .96f*(1.f-smooth(end*.43f,end,age)),BLOOD_FLECK,h.variant,rad);
+        }
+      }
+    }
+  }
 
   // ---- contact shadows: the dark right under a thing that stands on the ground, whatever the light. Filled while people and vehicles are drawn, emptied by
   // emitQuads ----
@@ -35650,7 +36188,7 @@ struct Fx {
           p.life = std::min(p.life, 6.f);
         }
       }  // settled leaves lie flat
-      if (p.kind != VAPOUR && p.kind != LEAF && p.kind != FLAME) {
+      if (p.kind != VAPOUR && p.kind != LEAF && p.kind != FLAME && p.kind != COMET_HALO) {
         float g = terrainY(p.p.x, p.p.z) + .02f;
         if (p.p.y < g || p.p.y < waterY(p.p.x, p.p.z)) {
           if (p.kind != SPARK) continue;
@@ -35785,8 +36323,10 @@ struct Fx {
       o.v[1].c[3] = o.v[2].c[3] = MB::b8(kb);
       for (int n : {0, 1, 2, 0, 2, 3}) R.parts.push_back(o.v[n]);
     }
+    drawInk(v,f,rt,up,true);
     qs.clear();
     streams(v, f);
+    drawInk(v,f,rt,up,false);
     for (const Particle &p : ps) {
       float d = dot(p.p - v.eye, f);
       if (d < .15f || d > 120) continue;
@@ -35881,7 +36421,8 @@ struct Dash {
   vec3 pin;  // where the job wants the player, and the pin he put on the map himself: the route line leads to the first one that is on
   bool search = false;
   vec3 searchAt;
-  float searchR = 0, searchT = 0;  // the police have lost sight of the player and look for him in this circle; T: 0 just lost .. 1 given up
+  float searchR = 0, searchT = 0, driverCueT = 0;
+  bool passengerCue = false, driverStopped = false;  // the police have lost sight of the player and look for him in this circle; T: 0 just lost .. 1 given up
   std::string task;
   float timer = -1;
   std::string countName;
@@ -37719,6 +38260,101 @@ static float carsRay(vec3 o, vec3 d, float best, int *who = nullptr, int skip = 
   }
   return best;
 }
+// Only the matching window of the first car can carry a hit into its cabin.
+// Test the actual low-detail window model (including door glass) rather than letting a shot through the collision box.
+// Exact distance to the front of a simple game hurt volume. Ray directions are normalized.
+static float npcBallRay(vec3 ro, vec3 rd, vec3 center, float radius, float end) {
+  const vec3 v=center-ro; const float along=dot(v,rd);
+  if(along < -radius || along-radius>=end) return end;
+  const vec3 off=v-rd*along;
+  const float h=radius*radius-dot(off,off);
+  if(h<0) return end;
+  return std::min(end,std::max(0.f,along-sqrtf(h)));
+}
+static float npcLimbRay(vec3 ro, vec3 rd, vec3 a, vec3 b, float radius, float end) {
+  float hit=npcBallRay(ro,rd,a,radius,end);
+  hit=npcBallRay(ro,rd,b,radius,hit);
+  const vec3 ab=b-a; const float length=len(ab);
+  if(length<.0001f) return hit;
+  const vec3 ax=ab*(1.f/length), delta=ro-a;
+  const float x=dot(rd,ax), y=dot(delta,ax);
+  const vec3 side=rd-ax*x, from=delta-ax*y;
+  const float den=dot(side,side), c=dot(from,from)-radius*radius;
+  if(c<=0 && y>=0 && y<=length) return 0.f;
+  if(den<1e-8f) return hit;
+  const float q=dot(side,from), disc=q*q-den*c;
+  if(disc>=0) {
+    const float t=(-q-sqrtf(disc))/den, h=y+t*x;
+    if(t>=0 && t<hit && h>=0 && h<=length) hit=t;
+  }
+  return hit;
+}
+// Shared with seated art: a seat that doesn't contain a visible fare must never produce a hit.
+static bool playerOwnsCabBack(const Vehicle &c);
+static bool reactionSeatPresent(const Vehicle &c,int seat) {
+  return !c.wrecked && !(seat>0 && seat<16 && (seat>=4 || c.wornSeat[seat]<0) && playerOwnsCabBack(c)) && seatedNpc(c,seat);
+}
+static Skel passengerPose(const Vehicle &c,int seat) {
+  Skel p=carArt.seatPose(c.kind,seat,0);
+  const float duck=c.displayedDuck(gTime);
+  const vec3 shift=carArt.seatShift(c.kind,seat,c.dent<0?nullptr:gDents.d[c.dent].d)+vec3{0,-duck*.18f,0};
+  for(auto &j:p.j)j+=shift;
+  return p; // body-local
+}
+static float cabinRay(const Vehicle &c, vec3 o, vec3 dir, float limit, float &glassAt, int &pane, bool *headHit=nullptr, int *whichSeat=nullptr) {
+  pane = -1;
+  if (headHit) *headHit=false;
+  if(whichSeat)*whichSeat=-1;
+  if (c.wrecked || c.s().cls != VC_CAR ||
+      carArt.window[c.kind].empty()) return limit;
+  vec3 from = c.local(o), d = qrot(qconj(c.q), dir);
+  // Same fitted seat, mesh deformation, and duck as the rendered occupant.
+  VehS pose; pose.kind=c.kind; pose.gen=c.gen; pose.driver=c.driver; pose.steer=c.steer;
+  pose.p={0,0,0}; pose.q=quat(); pose.dent=c.dent;
+  pose.driverDuck=.6f*smooth(0,.38f,c.driverFlinch);
+  float person=limit;int chosen=-1;bool head=false;
+  for(int i=0;i<16;++i){
+    if(!reactionSeatPresent(c,i) || (i==0?c.driverDisabled():bool((c.passengerDown>>i)&1u)))continue;
+    const Skel seat=i?passengerPose(c,i):driverSkel(pose);
+    const float skull=npcBallRay(from,d,seat.j[J_HEAD],.142f,person);
+    float body=npcLimbRay(from,d,seat.j[J_CHEST],lerp(seat.j[J_NECK],seat.j[J_CHEST],.38f),.16f,person);
+    body=npcLimbRay(from,d,seat.j[J_CHEST],seat.j[J_PELVIS],.18f,body);
+    const float hit=std::min(body,skull);
+    if(hit<person){person=hit;head=skull<body;chosen=i;}
+  }
+  if(chosen<0)return limit;
+  auto hit = [&](const CarArt::CabinTri &g, float maxT) {
+    vec3 a = cross(d, g.f);
+    float det = dot(g.e, a);
+    if (fabsf(det) < 1e-6f) return maxT;
+    vec3 w = from - g.a;
+    float u = dot(w, a) / det;
+    if (u < 0 || u > 1) return maxT;
+    vec3 b = cross(w, g.e);
+    float v = dot(d, b) / det;
+    if (v < 0 || u + v > 1) return maxT;
+    float t = dot(g.f, b) / det;
+    return t > 0 && t < maxT ? t : maxT;
+  };
+  float edge = person;
+  int p = -1;
+  for (const auto &g : carArt.window[c.kind]) {
+    const float t = hit(g, edge);
+    if (t < edge) edge = t, p = g.part;
+  }
+  if (p < 0) return limit;
+  for (const auto &g : carArt.shell[c.kind])
+    if (g.part < 0 || !(c.broken >> g.part & 1)) {
+      // A printed border flush with the pane does not count as a separate obstruction.
+      const float before = edge - .025f;
+      if (hit(g, before) < before) return limit;
+    }
+  pane = p;
+  glassAt = edge;
+  if(headHit)*headHit=head;
+  if(whichSeat)*whichSeat=chosen;
+  return person;
+}
 static float carsGround(vec3 p, float yMax, int *who, int skip = -1) {  // top of the highest body under a point and not above yMax, else far below
   float y = -1e9f;
   for (auto &c : cars.v)
@@ -38066,6 +38702,7 @@ enum Sfx {
   SX_CHATTER,
   SX_SHUTTER,
   SX_PHONE,
+  SX_COMET_RELEASE, SX_COMET_TAIL, // appended: leave existing sound diary IDs alone
   SX_N
 };
 
@@ -38384,6 +39021,25 @@ struct Foley {
           add(w, .8f);
         }
       } break;
+      case SX_COMET_RELEASE: { // cabinet percussion, a rising electronic slide, then air
+        Wave w=len(.47f); float ph=0;
+        for(size_t i=0;i<w.size();i++){
+          float t=i/SR;
+          ph+=(118.f+242.f*(1-expf(-8*t)))/SR;
+          w[i]=(.63f*osc(ph)+.115f*osc(ph*2.01f))*expf(-9.8f*t)*smooth(0,.009f,t);
+        }
+        mode(w,0,96,26,.77f);mode(w,.006f,548,62,.32f);
+        burst(w,.006f,1820,.65f,34,.82f);
+        burst(w,.047f,780,.88f,10,.39f,.027f);
+        room(w,.11f);add(w,.80f);break;
+      }
+      case SX_COMET_TAIL: { // the ordinary low boom owns impact; this is only its keyed, fading aftertone
+        Wave w=len(.95f);
+        mode(w,.015f,233.1f,9.5f,.56f);mode(w,.032f,349.2f,8.2f,.37f);
+        mode(w,.087f,932.3f,13.8f,.16f);mode(w,.192f,698.5f,10.8f,.13f);
+        burst(w,.096f,530,.66f,7.8f,.33f,.027f);
+        room(w,.20f);add(w,.46f);break;
+      }
       case SX_WHOOSH:
         for (int v = 0; v < 2; v++) {
           Wave w = len(.34f);
@@ -42287,6 +42943,7 @@ struct Scene {
   float rotor = 0, rotorPan = 0, rotorDop = 1, rotorNear = 0, fire = 0,
         firePan = 0;  // the police helicopter: loudness, side, doppler, 1 when it hangs right overhead; the nearest burning car
   float wall[6] = {60, 60, 60, 60, 60, 60}, street = .8f;  // metres to the facades around the listener; how much of the sky line is closed
+  float backSeat = 0;  // opt-in passenger perspective; affects only the street bus, never the radio/master
   float inside = 0, radio = 0, radioPan = 0, radioDull = 0,
         theme = 0;  // inside: 1 in a shut car. radio: how loud the car's set is from here. theme: the tape as music of the title, from no place at all
   float slow = 1, tape = 1, master = .85f;  // pitch of the world in slow motion, speed of the music
@@ -42356,6 +43013,20 @@ struct Mixer {
         was[2] = {}, gone[2] = {};
   int heard = 0, workKind = 0;
   std::vector<float> echo = std::vector<float>(ECHO, 0.f);
+  // The door seals out most of the street, including its echoes. Keep the two channels
+  // separate. The near bus (radio and interface) bypasses this filter entirely.
+  struct CabWindow {
+    float z[2]{}, blend=0;
+    void process(float *l,float *r,int n,bool inside) {
+      if(!inside && blend<.0001f) {blend=z[0]=z[1]=0;return;}
+      constexpr float a=.1924f, rate=.00023f; // 1.5 kHz at 44.1 kHz; ~100 ms fade
+      for(int i=0;i<n;++i) {
+        blend+=((inside?1.f:0.f)-blend)*rate;
+        z[0]+=a*(l[i]-z[0]);z[1]+=a*(r[i]-z[1]);
+        l[i]=lerp(l[i],z[0]*.37f,blend);r[i]=lerp(r[i],z[1]*.37f,blend);
+      }
+    }
+  } cabWindow;
   uint32_t ew = 0;
   float eTap[6] = {9000, 9000, 9000, 9000, 9000, 9000}, eGain[6] = {}, eLp = 0;
 
@@ -42556,6 +43227,7 @@ struct Mixer {
       wl[i] += wetL[i];
       wr[i] += wetR[i];
     }
+    cabWindow.process(wl,wr,n,in.backSeat>.5f);
     for (Svf &q : rumble) q.set(34, .75f);
     for (int i = 0; i < n; i++) {
       const float u = (i + 1) * inv;
@@ -43076,7 +43748,7 @@ struct Mixer {
     ease(am.radioDull, in.radioDull, 6);
     const bool set = am.radio > .001f || r0 > .001f;
     float bl[CH], br[CH];
-    if (box || (set && st == ST_TAPE)) {
+    if (box || (set && st == ST_TAPE && SN > 4)) {
       fm[0].set((themeG > .01f || (st == ST_TAPE && set) ? .72f : sCut) * 14000 + 700, .6f);
       fm[1].set(95, .7f);
       fm[2].set(2600, .8f);
@@ -43109,7 +43781,7 @@ struct Mixer {
       return;
     }
     if (st == ST_TAPE) {
-      if (!SN) return;
+      if (SN <= 4) return;
       memcpy(br, bl, sizeof(float) * n);
     } else
       radio.read(bl, br, n, sTape);
@@ -43356,6 +44028,9 @@ struct Audio : Mixer {
     while (!unit && !settled()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     Mixer::render(L, Rr, n);
   }  // offline: waits for the sounds to be made
+#ifdef _WIN32
+#include "windows/audio.inc"
+#else
   static OSStatus cb(void *self, AudioUnitRenderActionFlags *, const AudioTimeStamp *, UInt32, UInt32 n, AudioBufferList *io) {
     if (io->mNumberBuffers < 2) {
       for (UInt32 i = 0; i < io->mNumberBuffers; i++) memset(io->mBuffers[i].mData, 0, io->mBuffers[i].mDataByteSize);
@@ -43398,6 +44073,7 @@ struct Audio : Mixer {
     join();
     radio.stop();
   }
+#endif
   ~Audio() { stop(); }
 };
 static Audio snd;
@@ -43462,6 +44138,7 @@ struct Ears {
   // How far a one-shot carries, in metres to half its loudness.
   static float reach(int s) {
     switch (s) {
+      case SX_COMET_TAIL: return 44;
       case SX_BOOM:
         return 65;
       case SX_SHOT:
@@ -43652,7 +44329,8 @@ struct Ears {
     t.rpm = damp(t.rpm, std::max(m.idle * (1 + .5f * t.load * (t.sp < 2)), at(t.gear)), 9, dt);
   }
 
-  void hear(const Snap &s, vec3 from, vec3 look, bool rp, bool paused, float rate, const std::function<bool(int)> &woman) {
+  void hear(const Snap &s, vec3 from, vec3 look, bool rp, bool paused, float rate, const std::function<bool(int)> &woman,
+            bool cabPassenger=false, bool insideCab=false) {
     Scene &o = snd.post.put();
     o = Scene();
     eye = from;
@@ -43701,7 +44379,14 @@ struct Ears {
     rides(o, s, own, rp, slow, cold);
     people(o, s, dt, slow, own, woman);
     place(o, s, brd, cold);
-    wireless(o, s, own, rp);
+    if (cabPassenger && !rp && !paused && s.mode==PM_PASSENGER && s.veh>=0 && s.veh<VEH_MAX && s.veh_[s.veh].kind==VK_CAB) {
+      // The fare is an acoustic listener, NOT the driver: no driver/engine privileges, no
+      // changes to the previously driven car's stored station or its world radio source.
+      o.backSeat=insideCab?1.f:0.f;
+      o.radio=snd.music.load() && snd.station.load()!=ST_OFF ? (insideCab?.94f:.52f) : 0.f;
+      o.radioDull=0; o.radioPan=0;
+      if(insideCab){o.boom=0;o.roof=.28f*gEnv.rain;}
+    } else wireless(o, s, own, rp);
     overhead(o, s, dt, slow, own && !rp, cold);
     if (own) {
       o.hum *= .55f;
@@ -44773,6 +45458,13 @@ static void bendStep(Vehicle &c, vec3 kick, float dt) {
 
 // ---- noises, wreckage and broken parts ---------------------------------------
 static void noiseAt(int sfx, vec3 p, float vol, float pitch = 1) { snd.at(sfx, p, std::min(vol, 1.2f), pitch); }
+// The gameplay bus and the mixer are siblings: hearing works even with sound disabled.
+// Each actual firing path calls this once, not once per pellet, impact or audio replay.
+static void audibleGunshot(vec3 origin, int who, int by, int sfx, float vol, float pitch, float gain = 1.f) {
+  gEvents.push(EV_SHOT, origin, gain, who, by);
+  if (by == DR_PLAYER) snd.play(sfx, vol, 0, pitch);
+  else noiseAt(sfx, origin, vol, pitch);
+}
 
 // Where a part of a car is, body frame: middle and half size. Used when it comes off.
 static void partBox(int kind, int part, vec3 &c, vec3 &h) {
@@ -45286,7 +45978,7 @@ static void driveCar(Shell &b, float dt) {
   const VehSpec &s = c.s();
   const Feel &f = FEEL[c.kind];
   const float m = s.mass, sp = dot(c.v, b.X), side = dot(c.v, b.Z), a = fabsf(sp), T = suspTravel(c.kind);
-  bool dead = c.wrecked || c.health <= 0 || c.wetT > 1.5f;
+  bool dead = c.wrecked || c.health <= 0 || c.wetT > 1.5f || c.driverDisabled();
   vec3 up{0, 1, 0};
   float thr = dead ? 0 : c.in.thr, brk = c.in.brk;
   if (thr < 0 && sp > 1.2f) {
@@ -45830,6 +46522,32 @@ struct Crash {
   Contacts con;
 };
 static Crash crash;
+// One finite, seeded arcade reaction. The physics solver still owns walls, traffic,
+// suspension and the city edge. Inputs never add throttle or teleport the car.
+static void lostDriverControl(Vehicle &c,float dt) {
+  const float v=fabsf(c.speed());
+  if(c.coastAge<0) {
+    c.coastAge=0;
+    const uint32_t mix=c.gen*0x85ebca6bu + unsigned(c.id)*17u;
+    c.coastSpan=v>.95f && c.s().cls==VC_CAR ? 1.05f+.65f*float(mix%101u)/100 : 0.f;
+    c.coastSide=(mix&256u?1.f:-1.f)*(.47f+.25f*float((mix>>9)%101u)/100);
+    c.lane=-1;
+    gEvents.push(EV_HORN,c.p,.70f,c.id,c.driver);
+  }
+  VehCtl x;
+  const float t=c.coastAge;
+  // A stopped car can beep but must never lurch. A serious collision ends the drift.
+  if(t>0 && (v<.48f || c.up().y<.42f || (c.hitT<.12f && c.hitV>4.5f))) c.coastSpan=std::min(c.coastSpan,t);
+  const float u=c.coastSpan>0 ? sat(t/c.coastSpan) : 1.f;
+  x.horn=t<(c.coastSpan>0 ? 1.32f : .45f) || (c.coastSpan>0 && t>1.49f && t<1.88f);
+  x.steer=c.coastSide*sinf(1.47f*PI*u)*(1.f-smooth(.73f,1.f,u));
+  x.brk=t<c.coastSpan ? .03f+.30f*smooth(.42f,1.f,u) : .93f;
+  x.hand=t>=c.coastSpan && v<.8f;
+  c.in=x;
+  c.engine=c.locked=c.siren=false;
+  c.mode=VM_SIM;
+  c.coastAge=std::min(5.f,t+std::max(0.f,dt));
+}
 inline void Garage::step(float dt) {
   std::vector<Shell> &sh = crash.sh;
   sh.resize(VEH_MAX);
@@ -45839,11 +46557,35 @@ inline void Garage::step(float dt) {
   debris.step(dt);  // on_: in motion this tick
   for (Vehicle &c : v) {
     if (!c.on) continue;
+    if(c.releaseSeats && !c.wrecked){
+      if(len(c.v)<1.1f && gTime>=c.boardingUntil) for(int seat=1;seat<4;++seat) if(c.releaseSeats>>seat&1) {
+        const auto bit=uint16_t(1u<<seat);
+        const bool calm=(c.calmReleaseSeats&bit) && c.fireT<=0 && c.attackT<=0 && !c.driverDisabled();
+        if(!canWalkOutOfSeat(c,seat) || !seatedNpc(c,seat) || alightLife(c,seat,calm?STREET_EXIT_CALM:STREET_EXIT_FLEE)>=0) {
+          c.releaseSeats&=~bit;c.calmReleaseSeats&=~bit;
+        }
+      }
+    }
+    if(c.pendingDoorExit && c.driver>DR_PLAYER && !c.driverDisabled() && !c.wrecked) {
+      c.in=VehCtl();c.in.brk=1;c.in.hand=fabsf(c.speed())<1.6f;
+      if(len(c.v)<1.1f && gTime>=c.boardingUntil && alightLife(c,0,1)>=0) {c.driver=DR_NONE;c.pendingDoorExit=false;}
+    }
+    c.attackT = std::max(0.f, c.attackT - dt);
+    c.driverFlinch = std::max(0.f, c.driverFlinch - dt);
+    if (c.driver <= DR_PLAYER) c.driverHp = .68f;
+    if (c.driverDisabled() && !c.wrecked)
+      lostDriverControl(c,dt);
+    else if (c.coastAge>=0.f) {
+      c.coastAge=-1.f;
+      c.in.horn=false;
+      c.lights &= ~VL_HORN;
+    }
     upkeep(c, dt);
     if (c.mode != VM_SIM) {
       if (c.soft && c.s().cls == VC_CAR) bendStep(c, {0, 0, 0}, dt);
       continue;
     }
+    if(gTime<c.boardingUntil && !c.driverDisabled()) {c.in.thr=0;c.in.hand=true;c.in.brk=1;}
     bool asked = fabsf(c.in.thr) > .02f || (c.driver == DR_PLAYER && fabsf(c.in.steer) > .02f) || c.soft || c.in.jump;
     if (c.driver == DR_NONE) {
       c.in = VehCtl();
@@ -45941,6 +46683,7 @@ inline void Garage::solve(float dt) {
       }
     } else
       c.p += s.move;
+    stopAtCityEdge(c.p, c.v, .42f); // also catches a vehicle that has jumped above the wall
     if (car && c.soft) bendStep(c, s.turnIn(c.v - s.v0), dt);
     suffer(s, s.foe >= 0 ? v[s.foe].driver : c.driver);
     debris.kick(s);
@@ -45975,6 +46718,11 @@ inline void Garage::write(Snap &s) const {
     o.loose = c.loose;
     o.lights = c.lights | (c.siren ? VL_SIREN : 0);
     o.driver = (int8_t)c.driver;
+    o.driverDuck = c.displayedDuck(gTime);
+    o.passengersOut = c.passengersOut; o.clearedSeats=c.clearedSeats;
+    for(int q=0;q<4;q++){o.wornSeat[q]=c.wornSeat[q]; if(c.wornSeat[q]>=0) wearSeatedLook(c.wornSeat[q]);}
+    o.passengerDown=c.passengerDown;
+    for(int q=1;q<16;++q)if(o.passengerDown&(1u<<q))o.seatRemain[q]=MB::b8(1.f-c.seatProgress(q,gTime));
     if (c.s().cls != VC_CAR) bikeWrite(c, o);
   }
   debris.write(s);
@@ -48058,12 +48806,12 @@ static void drawRiders(MB &b, const Snap &s, const View &v) {
   vec3 f = norm(v.at - v.eye);
   for (int i = 0; i < VEH_MAX; i++) {
     const VehS &o = s.veh_[i];
-    if (o.kind < 0 || o.driver < 0 || i == s.veh || VEH[o.kind].cls == VC_CAR) continue;
+    if (o.kind < 0 || o.driver < 0 || i == s.veh || VEH[o.kind].cls == VC_CAR || doorLedger.busy(i,o.gen,0,s.t)) continue;
     vec3 d = o.p - v.eye;
     float L = len(d);
     if (L > 110 * std::min(2.f, 1.05f / v.fov) || (L > 5 && dot(d, f) < -2)) continue;
     bool lid = o.kind != VK_BMX;
-    Look l = driverLook(o);
+    Look l = o.wornSeat[0]>=0 ? seatedLook(o.wornSeat[0]) : driverLook(o);
     Skel k = riderSkel(o, l, lid ? 0 : .5f);
     if (lid) {
       l.hatT = 0;
@@ -48319,7 +49067,10 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     const uint32_t PARTS = 0xff | 1u << VP_LAMP_L | 1u << VP_LAMP_R, PANES = 15u << VP_GLASS_F;
     const CarArt::Lod &g = A.lod[k][l];
     const int odd = l == 0 && k <= VK_SUV && k != VK_CAB && (id >> 12 & 31) == 0 ? VP_DOOR_FL + (id >> 17 & 3) : -1;
-    const bool apart = (gone | o.loose) & PARTS || odd >= 0 || fabsf(o.door) > .01f;  // odd: one door from the scrapyard in another colour
+    const float fareDoor = (at==s.veh && k==VK_CAB) ? s.cabRearSwing : 0.f;
+    float swing[4]={}; unsigned moving=0;
+    doorLedger.visit(at,o.gen,s.t,[&](const DoorTrip &d){swing[d.panel]=std::max(swing[d.panel],d.swing(s.t));moving|=1u<<d.seat;});
+    const bool apart = (swing[0]+swing[1]+swing[2]+swing[3]>.001f) || fareDoor>.001f || (gone | o.loose) & PARTS || odd >= 0 || fabsf(o.door) > .01f;  // odd: one door from the scrapyard in another colour
     if (l && Z > 60 && !apart && !(gone >> VP_WHEEL_FL & 15)) {
       R.inst(&A.mids[k], X, tint, row);
       continue;
@@ -48327,6 +49078,15 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     const bool rearInLid = Hang::hatch(k) || k == VK_VAN;
     const int swung = fabsf(o.door) > .01f ? (o.door > 0 ? VP_DOOR_FL : VP_DOOR_FR) : -1;
     auto place = [&](int i) {
+      if (i>=VP_DOOR_FL && i<=VP_DOOR_RR && swing[i-VP_DOOR_FL]>.001f) {
+        const int panel=i-VP_DOOR_FL; const vec3 h=A.pivot[k][i];
+        const float ang=std::max(swing[panel],i==VP_DOOR_RR?fareDoor:0.f)*(panel&1?1.12f:-1.12f);
+        return X*mTrans(h)*mQuat(qaxis({0,1,0},ang))*mTrans(-h);
+      }
+      if (i==VP_DOOR_RR && fareDoor>.001f) {
+        const vec3 h=A.pivot[k][i];
+        return X * mTrans(h) * mQuat(qaxis({0,1,0},fareDoor*1.12f)) * mTrans(-h);
+      }
       if (i == swung) {
         vec3 h = A.pivot[k][i];
         return X * mTrans(h) * mQuat(qaxis({0, 1, 0}, -1.12f * o.door)) * mTrans(-h);
@@ -48382,7 +49142,7 @@ inline void Garage::draw(const Snap &s, const View &vw) {
                  mQuat(qmul(qmul(qaxis({0, 1, 0}, toe), qaxis({1, 0, 0}, camber)),
                             qmul(qaxis({0, 0, 1}, -(i < 2 ? o.spinF : o.spinR)), i & 1 ? quat() : qaxis({0, 1, 0}, PI)))));
     }
-    if (l || !ahead) continue;
+    if (!ahead || (l && Z>52)) continue;
     const auto &f = A.info[k];
     auto in = [&](vec3 p) { return X * mTrans(dn ? p + latticeAt(sp, dn, p) : p); };  // things inside move with the shell around them
     if (Z < 32) {
@@ -48400,26 +49160,40 @@ inline void Garage::draw(const Snap &s, const View &vw) {
         R.inst(&A.plate[k == VK_CAB ? 14 + (id & 1) : id % 14], (on_ >= 0 && o.loose >> on_ & 1 ? X * hg.pose(o, on_) : X) * P);
       }
     // people: posed and steering close by, frozen stand-ins farther off, fares and passengers in the back
-    if (Z > 40) continue;
-    if (o.driver >= 0) {
+    if (Z > 52) continue;
+    {
       bool me = o.driver == DR_PLAYER;
       vec3 hd = o.p + qrot(o.q, sp.seat + vec3{0, .7f, 0});
-      if (me && !(s.flags & SNF_HIDE)) {
+      if (o.driver<0 || (moving&1) || (me && !(s.flags & SNF_HIDE))) {
       } else if (len(hd - vw.eye) < .5f) {
-      } else if (me || (Z < 13 && crews < 3)) {
+      } else if (me || o.wornSeat[0]>=0 || (Z < 26 && o.driverDuck > .01f) || (Z < 13 && crews < 3)) {
         crews++;
-        drawPerson(cm, driverSkel(o), CarArt::crewLook(o.gen, o.driver), me || Z < 7 ? 0 : 1);
-      } else
-        R.inst(&A.sitter[0][o.driver == DR_COP ? CarArt::CREW - 1 : id % (CarArt::CREW - 1)], in({sp.seat.x, std::min(sp.seat.y, f.roofY - .71f), sp.seat.z}));
-      if (k == VK_POLICE && id >> 5 & 1) R.inst(&A.sitter[1][CarArt::CREW - 1], in({sp.seat.x, sp.seat.y, -sp.seat.z}));
-      if (k == VK_CAB && !me && !(L & VL_TAXI)) R.inst(&A.sitter[1][(id >> 3) % (CarArt::CREW - 1)], in({-.84f, .60f, id >> 6 & 1 ? .40f : -.40f}));
-      if (k == VK_BUS)
-        for (int q = 0; q < 14; q++)
-          if (id >> q & 1) {
-            bool back = q > 9;
-            R.inst(&A.sitter[1][(id + q * 5) % (CarArt::CREW - 1)],
-                   in({back ? -3.95f - .75f * (q & 1) : 3.0f - .80f * (q / 2), back ? 1.38f : 1.0f, (q & 1 ? .74f : -.74f) + (q % 3 - 1) * .2f}));
-          }
+        drawPerson(cm, driverSkel(o), !me && o.wornSeat[0]>=0 ? seatedLook(o.wornSeat[0]) : stockDriverLook(o.gen, o.driver), me || Z < 7 ? 0 : 1);
+      } else {
+        const int crewIndex = o.driver == DR_COP ? CarArt::CREW-1 : id%(CarArt::CREW-1);
+        R.inst(&A.sitter[k][0][crewIndex],X*mTrans(A.seats[k][0].head + A.seatShift(k,0,dn)));
+      }
+      auto passengerOffset=[&](int q){
+        const float k=(o.passengerDown&(1u<<q))?1.f-o.seatRemain[q]/255.f:0.f;
+        return lerp(vec3{0,-o.driverDuck*.18f,0},vec3{.105f,-.24f,0},k);
+      };
+      // Each visible seat has one owner: the in-flight rig, a persistent character, or a stock proxy.
+      for(int q=1;q<4;q++) if(o.wornSeat[q]>=0 && !(moving>>q&1)) {
+        Skel pose=A.seatPose(k,q,0); vec3 shift=A.seatShift(k,q,dn);
+        shift+=passengerOffset(q);
+        for(auto &j:pose.j) j=o.p+qrot(o.q,j+shift);
+        drawPerson(cm,pose,seatedLook(o.wornSeat[q]),Z<8?0:1);
+      }
+      auto passenger=[&](int slot,int who,bool ordinarilyOccupied) {
+        const bool slump=(o.passengerDown>>slot)&1u;
+        if ((!slump && (!ordinarilyOccupied || o.driver<0)) || (o.clearedSeats>>slot&1) ||
+            (moving>>slot&1) || (slot<4 && o.wornSeat[slot]!=-1)) return;
+        const vec3 down=passengerOffset(slot);
+        R.inst(&A.sitter[k][1][who], X*mTrans(A.seats[k][slot].head + A.seatShift(k,slot,dn) + down));
+      };
+      if(k==VK_POLICE && (id>>5&1)) passenger(1,CarArt::CREW-1,!o.passengersOut);
+      if(k==VK_CAB) passenger(2+(id>>6&1),(id>>3)%(CarArt::CREW-1),!o.passengersOut && !me && !(L&VL_TAXI) && !(s.mode==PM_PASSENGER && at==s.veh));
+      if(k==VK_BUS) for(int q=0;q<14;++q) if(id>>q&1) passenger(q+2,(id+q*5)%(CarArt::CREW-1),!o.passengersOut);
     }
   }
   R.thin = 0;
@@ -48995,6 +49769,7 @@ struct Pilot {
     for (int i = 0;; i++) {
       vec3 p, w;
       float r = pilotRisk(i, p, w);
+      if (i==NPC_ALL && prey==-2 && way==RAM) continue;  // the avatar is this one arcade encounter's moving goal
       if (r < 0) break;
       if (r == 0 || fabsf(p.x - c.p.x) > far || fabsf(p.z - c.p.z) > far || dot(p - c.p, f) < 0) continue;
       see(p, w, r, true);
@@ -49811,6 +50586,8 @@ struct Wardrobe {
   const Look &operator[](int i) const { return l[i & (N - 1)]; }
 };  // worn: when somebody last had it on, so that a replay finds it
 static Wardrobe gWardrobe;
+static const Look& seatedLook(int i){return gWardrobe[i];}
+static void wearSeatedLook(int i){gWardrobe.worn[i & (Wardrobe::N-1)]=gTime;}
 
 // Somebody a long way off: a coat, four sticks and a hat, a third of the work of drawPerson's coarsest level.
 static void drawFar(MB &b, const Skel &s, const Look &L) {
@@ -49859,6 +50636,7 @@ static float petSize(int id) {
 }
 
 static Skel personSkel(const NpcS &n, const Look &L, const Snap &s) {
+  if (n.pose == PK_RAGDOLL) return npcSkel(n,L,s); // an old carried animation must never override a live fall
   if (n.hold == HD_DIVE) return clipSkel(n.p, n.yaw, CL_ROLL, n.a, L);
   if (n.pose == PK_SIT && n.a < .98f) {
     vec3 f = yawDir(n.yaw), g = n.p + f * ((n.b < 0 ? -.55f : .55f) * (1 - n.a));
@@ -50370,6 +51148,10 @@ struct Life {
     AC_REST
   };
   struct Npc {
+    float doorUntil = -1;
+    float hearAgain = -1; // acoustic response, not the time of a crime report
+    int8_t pendingFlinch = -1; // -1 normal fear; 0 flee or 1 seek shelter when the hesitation ends
+    bool toShelter = false;
     bool on = false;
     int id = 0;
     vec3 p, v;
@@ -51197,7 +51979,7 @@ struct Life {
     static int id[NPC_N];
     int n = 0;
     for (int i = 0; i < NPC_N; i++)
-      if (npc[i].on && npc[i].rag < 0 && npc[i].mode != M_DOWN) id[n++] = i;
+      if (npc[i].on && gTime>=npc[i].doorUntil && npc[i].rag < 0 && npc[i].mode != M_DOWN) id[n++] = i;
     for (int a = 0; a < n; a++) {
       Npc &p = npc[id[a]];
       for (int b = a + 1; b < n; b++) {
@@ -51294,7 +52076,7 @@ struct Life {
     n.t = n.a = n.b = 0;
     n.next = -1;
     n.stopT = r.r(12, 50);
-    n.dread = 0;
+    n.dread = 0; n.pendingFlinch = -1; n.toShelter = false;
     if (n.puppet) {
       n.mode = M_PUPPET;
       return;
@@ -51327,11 +52109,29 @@ struct Life {
     n.react = std::max(n.react, k);
     look(n, at, 1.8f);
   }
-  // Runs from a place for t seconds; the timid duck where they are when it is close.
-  void flee(int i, vec3 from, float t) {
+  // An optional sheltered patch of *this pavement*. No teleport, road crossing or
+  // guessing through walls. If nobody can reach shelter in a few steps, duck here.
+  bool shelterFrom(const Npc &n, vec3 sound, vec3 &out) {
+    if (n.link < 0 || n.link >= (int)net.link.size() || W.sol.empty()) return false;
+    const auto &l = at(n.link);
+    if (l.kind == WalkNet::CROSS || l.kind == WalkNet::DRIVE || !W.clear(sound, n.p + vec3{0,.9f,0})) return false;
+    const float start = dot(n.p-l.p,l.d);
+    float best = 5.2f;
+    for (float dx : {0.f, 1.9f, -1.9f, 3.8f, -3.8f})
+      for (float off : {l.lo+.25f, l.hi-.25f, n.lat}) {
+        vec3 p = spot(l,clampf(start+dx,.2f,std::max(.2f,l.len-.2f)),clampf(off,l.lo,l.hi));
+        const float gap = len(p-n.p);
+        if (gap < .55f || gap >= best || fabsf(p.y-n.p.y) > .6f || W.clear(sound,p+vec3{0,.9f,0})) continue;
+        if (!W.clear(n.p+vec3{0,.8f,0},p+vec3{0,.8f,0}) || !stand(p) || crowded(p,.45f)) continue;
+        best=gap; out=p;
+      }
+    return best < 5.2f;
+  }
+  // Response is chosen once. Other kinds of alarm retain their usual behaviour.
+  void flee(int i, vec3 from, float t, int response = -1) {
     Npc &n = npc[i];
     if (!up(n) || n.puppet) return;
-    n.dread = 0;
+    n.dread = 0; n.pendingFlinch = -1;
     n.from = from;
     if (n.mode == M_FLEE || n.mode == M_COWER) {
       n.fuss = std::max(n.fuss, n.t + t * .7f);
@@ -51348,8 +52148,10 @@ struct Life {
     n.fuss = t * r.r(.8f, 1.3f);
     n.next = -1;
     n.think = 0;
-    if (len(n.p - from) < 13 && n.guts < .26f && !(n.kit & KT_PRAM)) {
-      n.mode = M_COWER;
+    n.toShelter = false;
+    if (!(n.kit & KT_PRAM) && (response >= 0 ? response == 1 : len(n.p-from) < 13 && n.guts < .26f)) {
+      n.toShelter = response == 1 && shelterFrom(n, from, n.goal);
+      n.mode = n.toShelter ? M_FLEE : M_COWER;
       n.fuss = t * r.r(.5f, .9f);
       return;
     }
@@ -51362,21 +52164,77 @@ struct Life {
       n.lat = clampf(dot(n.p - at(n.link).p, side(at(n.link).d)), at(n.link).lo, at(n.link).hi);
     }
   }
-  // Something frightening at `at`: everybody within R hears it and most of them run, the nearest first.
-  void alarm(vec3 at, float R, const Lines &l, float t) {
+  void hearShot(const Event &e) {
+    int voice = -1; float strongest = 0;
+    for (int i=0; i<NPC_N; ++i) {
+      auto &n=npc[i];
+      if (!up(n) || n.hp<=0 || n.puppet || gTime<n.doorUntil || gTime<n.hearAgain) continue;
+      const float level=StreetGunSound::strength(e,n.p+vec3{0,1.35f,0});
+      if (level<=0) continue;
+      const float temper=StreetGunSound::trait(n.id,0x68abe51u);
+      if (level < .16f+.12f*temper) continue;
+      n.hearAgain=gTime+lerp(1.05f,2.1f,temper);
+      const float duration=5.f+level*7.f+temper*2.f;
+      if (n.mode==M_FLEE || n.mode==M_COWER) {
+        // Do not turn a runner around or change the cover choice for every round.
+        n.fuss=std::max(n.fuss,n.t+duration*.70f);
+        continue;
+      }
+      startle(n,e.p,.38f+level*.62f);
+      if (level < .25f+temper*.09f) continue; // distant sound: turn toward it, don't scatter the whole city
+      const float crouch=lerp(.25f,.46f,level)+(temper-.5f)*.24f;
+      const int response=n.guts<crouch && !(n.kit&KT_PRAM) ? 1 : 0;
+      n.lines=&L_GUN;
+      if (level>.66f || upset(n)) flee(i,e.p,duration,response);
+      else {
+        n.pendingFlinch=(int8_t)response; n.from=e.p; n.fuss=duration;
+        n.dread=.10f+(1-level)*.50f+temper*.16f;
+      }
+      if (level > strongest) strongest=level,voice=i;
+    }
+    // The distant crowd is more than scenery: lead figures take their partner
+    // with them, run along the same pavement, and keep the event on promotion.
+    for (auto &f : fig) {
+      if (f.link<0 || f.mate>=0 || gTime<f.fearNext) continue;
+      const auto &l=at(f.link); const vec3 p=spot(l,f.s,f.lat);
+      const float level=StreetGunSound::strength(e,p+vec3{0,1.35f,0});
+      if (level < .27f+.12f*StreetGunSound::trait(f.id,0x68abe51u)) continue;
+      f.fearNext=gTime+2; f.fearEnds=gTime+5.f+level*5.f;
+      if (f.kit&FG_RUN) continue;
+      f.fearFrom=e.p;
+      if (dot(l.d,p-e.p)<0) {f.link=l.rev; f.s=l.len-f.s; f.lat=-f.lat; f.to=-f.to; f.next=-1;}
+      f.kit=(f.kit|FG_RUN)&~FG_STILL; f.wait=0;
+    }
+    if (voice>=0 && fightT<=0) {
+      fightT=1.1f; noiseAt(SX_SCREAM,npc[voice].p,.45f+strongest*.12f,r.r(.92f,1.12f));
+    }
+  }
+  // Something frightening at the indicated place: everybody within R hears it and most of them run, the nearest first.
+  void alarm(vec3 at, float R, const Lines &l, float t, bool sudden = false, bool impact = false) {
     float best = 1e9f;
     int who = -1;
     for (int i = 0; i < NPC_N; i++) {
       Npc &n = npc[i];
-      if (!up(n) || n.puppet) continue;
+      if (!up(n) || n.puppet || (impact && (gTime<n.hearAgain || gTime<n.doorUntil))) continue;
       float d = len(n.p - at);
       if (d > R) continue;
+      if (sudden && fabsf(n.p.y - at.y) > 5) continue;
       if (n.mode == M_FLEE || n.mode == M_COWER) {
+        if (d > 22 && sudden) continue;  // distant noise does not turn a runner around
         n.from = at;
         n.fuss = std::max(n.fuss, n.t + t * .5f);
         continue;
       }
-      startle(n, at, d < R * .5f ? .9f : .5f);
+      const bool clear = !sudden || W.clear(n.p + vec3{0, 1.15f, 0}, at + vec3{0, .35f, 0});
+      if (!clear && d > R * .42f) continue;
+      startle(n, at, sudden ? 1.f : d < R * .5f ? .9f : .5f);
+      const bool close = sudden && d < (clear ? 27.f : 10.f);
+      if (close) {
+        n.lines = &l;
+        flee(i, at, t);
+        if (d < best) best = d, who = i;
+        continue;
+      }
       if (n.mode == M_FIGHT && r.chance(.5f)) continue;
       if (n.dread <= 0 && r.chance(1.1f - .7f * d / R)) {
         n.dread = r.r(.06f, .35f) + d * .012f;
@@ -51438,14 +52296,14 @@ struct Life {
     return c;
   }
   // Somebody saw it, and somebody has a telephone.
-  void report(vec3 at, float R, float share) {
+  void report(vec3 at, float R, float share, float near = 5) {
     if (calling > 0) return;
     for (int k = 0, i0 = r.i(NPC_N); k < NPC_N; k++) {
       int i = (i0 + k) % NPC_N;
       Npc &n = npc[i];
-      if (!up(n) || n.puppet || n.vendor || n.mode == M_COWER || n.mode == M_FIGHT || n.mode == M_SIT || n.look.hold || n.kit) continue;
+      if (!up(n) || n.puppet || n.vendor || n.mode == M_COWER || n.mode == M_FLEE || n.mode == M_FIGHT || n.mode == M_SIT || n.look.hold || n.kit) continue;
       float d = len(n.p - at);
-      if (d > R || d < 5 || !r.chance(share) || !W.clear(n.p + vec3{0, 1.6f, 0}, at + vec3{0, 1.2f, 0})) continue;
+      if (d > R || d < near || !r.chance(share) || !W.clear(n.p + vec3{0, 1.6f, 0}, at + vec3{0, 1.2f, 0})) continue;
       part(i);
       leave(n);
       n.mode = M_ACT;
@@ -51468,8 +52326,33 @@ struct Life {
     calling -= dt;
     for (const Event &e : gEvents.last) switch (e.type) {
         case EV_SHOT:
-          alarm(e.p, 44, L_GUN, 11);
-          if (e.by == 0) report(e.p, 60, .3f);
+          hearShot(e);
+          if (e.by == DR_PLAYER) report(e.p, 65, .55f, 33);
+          break;
+        case EV_VEH_ATTACK:
+          if (e.mag > 0) {
+            alarm(e.p, 34, L_GUN, 12, true, true);
+          } else {
+            // Parked cars have no simulated owner. A nearby eyewitness reacts openly; an actual owner in the seat reacts via the car.
+            int nearest = -1;
+            float best = 18;
+            for (int i = 0; i < NPC_N; i++) {
+              Npc &n = npc[i];
+              if (!up(n) || n.puppet || upset(n)) continue;
+              const float d = len(n.p - e.p);
+              if (d > 23 || !W.clear(n.p + vec3{0, 1.45f, 0}, e.p + vec3{0, .35f, 0})) continue;
+              startle(n, e.p, d < 9 ? 1.f : .55f);
+              if (d < 8 && n.guts < .42f) {
+                n.lines = &L_FLEE;
+                flee(i, e.p, 6);
+              } else if (d < best) best = d, nearest = i;
+            }
+            if (nearest >= 0 && fightT <= 0) {
+              speak(npc[nearest], L_ANGRY, true);
+              shout(npc[nearest], .52f);
+              fightT = .9f;
+            }
+          }
           break;
         case EV_EXPLODE:
           for (int i = 0; i < NPC_N; i++)
@@ -51478,7 +52361,7 @@ struct Life {
               float l = len(d);
               if (l < 9) {
                 float k = 1 - l / 9;
-                hit(i, npc[i].p + vec3{0, .8f, 0}, norm(d) * (3 + 11 * k) + vec3{0, 2 + 4 * k, 0}, k * 1.2f);
+                hit(i, npc[i].p + vec3{0, .8f, 0}, norm(d) * (3 + 11 * k) + vec3{0, 2 + 4 * k, 0}, k * 1.2f, e.by);
               }
             }
           alarm(e.p, 62, L_BOOM, 14);
@@ -51612,8 +52495,7 @@ struct Life {
       return;
     }
     float v = std::min(len(cv), 24.f);
-    hit(e.who, n.p + vec3{0, .7f + r.r(-.2f, .2f), 0}, cv * .85f + out * (1 + v * .10f) + vec3{0, 1.2f + v * .13f, 0}, sat((v - 4) / 13) * r.r(.8f, 1.2f));
-    n.by = c->driver == DR_PLAYER ? 0 : c->driver;
+    hit(e.who, n.p + vec3{0, .7f + r.r(-.2f, .2f), 0}, cv * .85f + out * (1 + v * .10f) + vec3{0, 1.2f + v * .13f, 0}, sat((v - 4) / 13) * r.r(.8f, 1.2f), c->driver);
     for (auto &m : folk())
       if (up(m) && !upset(m) && len(m.p - n.p) < 20) startle(m, n.p, .8f);
     noiseAt(SX_OOH, n.p, .3f, r.r(.9f, 1.05f));
@@ -51657,8 +52539,33 @@ struct Life {
     ragOf[b] = i;
     return b;
   }
+  // A fall starts from the same authoritative animation seen by the renderer. The lower anchor is only for
+  // culling/streaming: don't snap it to the street below an elevated or mid-air body.
+  static vec3 fallAnchor(const Skel &s) {
+    const vec3 p=s.j[J_PELVIS]; return {p.x,std::min(p.y,std::min(s.j[J_SOL].y,s.j[J_SOR].y)),p.z};
+  }
+  void startCivilFall(int i,const Skel &pose,vec3 velocity,int skip,vec3 at_,vec3 impulse) {
+    Npc &n=npc[i];part(i);if(!n.vendor)leave(n);
+    const int q=limp(i);n.rag=q;n.mood=n.mode==M_FIGHT||n.guts>.74f;
+    n.mode=M_WALK;n.act=AC_NONE;n.hold=HD_NONE;n.kit&=KT_LEFT|KT_DOG;
+    n.stun=n.dread=n.downT=n.cheer=n.clap=0;n.p=fallAnchor(pose);
+    rag[q].start(pose,velocity,{},skip);rag[q].hit(at_,impulse);
+  }
+  Skel civilFallPose(int i,int &door,int &seat) const {
+    const Npc &n=npc[i];
+    if(n.doorUntil>gTime)for(const auto &d:doorLedger.events) {
+      if(d.footNpc!=i || d.car<0 || d.car>=VEH_MAX || gTime<d.at || gTime>=d.end())continue;
+      auto &c=cars.v[d.car];int owner=-1;bool into=false;vec3 head;Skel shape;
+      if(c.gen==d.gen && currentDoorHead(c,d.seat,head,owner,into,&shape) && owner==i){door=d.car;seat=d.seat;return shape;}
+    }
+    static Snap frame;frame.t=gTime;write(frame,i);
+    if(frame.npc[i].id<0) { // the source vehicle disappeared; remain at the real endpoint, never a default origin
+      NpcS endpoint;endpoint.p=n.p;endpoint.id=int16_t(n.id);endpoint.yaw=n.yaw;return personSkel(endpoint,n.look,frame);
+    }
+    return personSkel(frame.npc[i],n.look,frame);
+  }
   // A blow at a point, dv is the change of speed it gives, dmg how much of him it takes (1 is all). Light ones stagger, harder ones floor him.
-  void hit(int i, vec3 at_, vec3 dv, float dmg) {
+  void hit(int i, vec3 at_, vec3 dv, float dmg, int source = DR_PLAYER) {
     if (i >= NPC_N) {
       lawHit(i, at_, dv, dmg);
       return;
@@ -51666,8 +52573,10 @@ struct Life {
     Npc &n = npc[i];
     if (!n.on) return;
     hitT[i] = gTime;
+    const float hpBefore = n.hp;
     n.hp -= dmg;
-    n.by = 0;
+    fx.bloodHit(at_,dv,std::min(hpBefore,hpBefore-n.hp));
+    n.by = source; // on recovery, do not confront the player about somebody else's action
     float k = len(dv);
     vec3 from = n.p - norm(flat(dv)) * 1.2f;
     if (n.rag >= 0) {
@@ -51687,27 +52596,17 @@ struct Life {
       n.react = 1;
       speak(n, n.mode == M_FIGHT ? L_ANGRY : L_HURT, true);
       shout(n, .3f);
-      if (n.mode != M_FIGHT) provoke(i, from);
+      if (n.mode != M_FIGHT) {
+        if (source==DR_PLAYER) provoke(i,from);
+        else flee(i,from,6);
+      }
       return;
     }
-    Skel s = sat_                ? walkSkel(n.p, n.yaw, n.phase, 0, 0, 0, true, n.look, n.id)
-             : n.mode == M_DIVE  ? clipSkel(n.p, n.yaw, CL_ROLL, n.a, n.look)
-             : n.mode == M_COWER ? clipSkel(n.p, n.yaw, CL_COWER, .3f, n.look)
-                                 : walkSkel(n.p, n.yaw, n.phase, n.sp, 1, 0, false, n.look, n.id);
-    part(i);
-    if (!n.vendor) leave(n);
-    int q = limp(i);
-    n.rag = q;
-    n.mood = n.mode == M_FIGHT || n.guts > .74f;
-    n.mode = M_WALK;
-    n.act = AC_NONE;
-    n.hold = HD_NONE;
-    n.kit &= KT_LEFT | KT_DOG;
-    n.stun = n.dread = n.downT = 0;
-    n.cheer = n.clap = 0;
-    n.from = from;
-    rag[q].start(s, n.v);
-    rag[q].hit(at_, dv);
+    int door=-1,seat=-1;
+    const Skel shape=civilFallPose(i,door,seat);
+    const vec3 carried=door>=0?carVel(cars.v[door],shape.j[J_PELVIS]):n.v;
+    if(door>=0){interruptDoor(cars.v[door],seat);n.doorUntil=-1;}
+    n.from=from;startCivilFall(i,shape,carried,door,at_,dv);
     shout(n, .45f);
     if (n.hp > 0) speak(n, L_HURT, true);
   }
@@ -51741,12 +52640,12 @@ struct Life {
     return k >= VK_SPORTBIKE ? L_JACKBIKE : k == VK_BUS ? L_JACKBUS : k == VK_TRUCK || k == VK_VAN ? L_JACKTRUCK : k == VK_POLICE ? L_JACKCOP : L_JACKED;
   }
   // Puts somebody on the ground here who was somewhere else until now: a driver pulled out of his car. from: his pose this instant; car: what he fell out of.
-  int eject(vec3 p, float yaw, const Look &k, const Skel *from = nullptr, vec3 v = {0, 0, 0}, int car = -1) {
+  int eject(vec3 p, float yaw, const Look &k, const Skel *from = nullptr, vec3 v = {0, 0, 0}, int car = -1, bool stopped = false) {
     int i = slot();
     if (i < 0) {
       float b = 0;
       for (int q = 0; q < NPC_N; q++)
-        if (npc[q].rag < 0 && !npc[q].puppet) {
+        if (npc[q].rag < 0 && !npc[q].puppet && gTime>=npc[q].doorUntil) {
           float s = len(npc[q].p - p) + (seen(npc[q].p) ? 0 : 80) + (npc[q].want == 0 ? -200 : 0);
           if (s > b) {
             b = s;
@@ -51771,12 +52670,15 @@ struct Life {
     n.want = r.r(1.2f, 1.6f);
     n.stopT = 60;
     n.link = net.find(p, 34);
-    hit(i, p + vec3{0, 1.1f, 0}, yawDir(yaw) * 2.6f + vec3{0, .4f, 0}, .05f);
+    // Ownership transfer, not a second contact. Keep authentic motion from the previous rig and don't
+    // register another hit, print or sound at an invented standing pose above the seat.
+    n.hp=stopped?0.f:.95f;hitT[i]=gTime;n.from=p-yawDir(yaw);
+    const Skel k0=from?*from:walkSkel(p,yaw,0,0,0,0,false,k,n.id);
+    startCivilFall(i,k0,v,car,k0.j[J_CHEST],from?vec3{}:yawDir(yaw)*2.6f+vec3{0,.4f,0});
     n.car = car;
     n.mood = false;
     n.sayT = 0;
-    speak(n, robbed(car), true);
-    if (from && n.rag >= 0) rag[n.rag].start(*from, v, {0, 0, 0}, car);
+    if (!stopped) speak(n, robbed(car), true);
     return i;
   }
   // A driver gets out of his car by himself and stands at p. mood 0: he is angry and has a word with the player, 1: he runs for it. Returns his slot or -1.
@@ -51785,7 +52687,7 @@ struct Life {
     if (i < 0) {
       float b = 0;
       for (int q = 0; q < NPC_N; q++)
-        if (npc[q].rag < 0 && !npc[q].puppet) {
+        if (npc[q].rag < 0 && !npc[q].puppet && gTime>=npc[q].doorUntil) {
           float s = len(npc[q].p - p) + (seen(npc[q].p) ? 0 : 80);
           if (s > b) {
             b = s;
@@ -51807,11 +52709,15 @@ struct Life {
     n.gy = p.y;
     n.yaw = yaw;
     n.dir = yawDir(yaw);
-    n.guts = mood ? .2f : r.r(.5f, 1);
+    n.guts = mood==STREET_EXIT_FLEE ? .2f : mood==STREET_EXIT_CALM ? r.r(.18f,.94f) : r.r(.5f, 1);
     n.want = r.r(1.2f, 1.6f);
     n.stopT = 60;
     n.link = net.find(p, 34);
-    if (mood) {
+    if (mood==STREET_EXIT_CALM) {
+      // An ordinary passenger is a walker from the first frame after the door,
+      // not a robbery witness and not a driver looking for an argument.
+      n.home=n.goal=p;resume(n);
+    } else if (mood==STREET_EXIT_FLEE) {
       n.dread = .15f;
       n.from = me;
       n.fuss = r.r(7, 12);
@@ -52138,7 +53044,7 @@ struct Life {
       n.p = q.foot;
       n.yaw = q.yaw;
     } else
-      n.p = {b.x, std::min(b.y, W.ground(b.x, b.z, b.y + .3f).y), b.z};
+      n.p = {b.x,std::min(b.y,std::min(q.p[J_SOL].y,q.p[J_SOR].y)),b.z};
     n.v = n.slide = {0, 0, 0};
     n.sp = 0;
     n.react = 0;
@@ -52224,6 +53130,7 @@ struct Life {
   // Returns true when the player ran into him.
   bool person(int i, float dt, bool bailed) {
     Npc &n = npc[i];
+    if(gTime<n.doorUntil && n.rag<0) return false;
     if (n.lk < 0) {
       n.lk = gWardrobe.put(n.look);
       n.home = n.goal = n.p;
@@ -52269,7 +53176,7 @@ struct Life {
     }
     if (n.dread > 0 && (n.dread -= dt) <= 0 && up(n) && !upset(n)) {
       const Lines *l = n.lines;
-      flee(i, n.from, n.fuss);
+      flee(i, n.from, n.fuss, n.pendingFlinch);
       if (r.chance(.5f)) speak(n, l ? *l : L_FLEE);
       if (r.chance(.3f)) shout(n, .35f);
     }
@@ -52498,6 +53405,12 @@ struct Life {
         break;
       }
       case M_FLEE: {
+        if (n.toShelter) {
+          const float dCover=len(flat(n.goal-n.p));
+          if (dCover>.30f && n.t<2.1f) {speed=std::min(n.limp>0?1.4f:3.9f,dCover*4.f); break;}
+          n.toShelter=false; n.mode=M_COWER; n.a=n.t=0;
+          break;
+        }
         if (n.link >= 0) {
           follow(n, 3.2f, true);
           speed = n.limp > 0 ? 1.4f : n.kit & KT_PRAM ? 3 : lerp(3.6f, 5.3f, fmodf(n.id * .377f, 1.f)) * lerp(1.f, .72f, smooth(6, 14, n.t));
@@ -52519,7 +53432,7 @@ struct Life {
         if (n.t > n.fuss && n.a <= 0) {
           vec3 f = n.from;
           resume(n);
-          if (len(f - n.p) < 15) n.guts = std::max(n.guts, .26f), flee(i, f, 6);
+          if (len(f - n.p) < 15) flee(i, f, 6, 0);
         }
         break;  // now he runs: whoever only ducks again never gets up
       case M_HANDS: {
@@ -53010,6 +53923,7 @@ struct Life {
   // somebody who wanders off becomes a figure again.
   enum FarBits { FG_JOG = 16, FG_STILL = 32, FG_TOUR = 64, FG_RUN = 128 };
   struct Fig {
+    float fearNext=-1, fearEnds=-1; vec3 fearFrom;
     int link = -1, next = -1, look = 0, id = 0, kit = 0, mate = -1;
     float s = 0, lat = 0, want = 1.3f, v = 0, wait = 0, to = 0;
   };  // mate: the figure he walks behind. to: where he would rather walk, to pass a lamp post
@@ -53117,8 +54031,8 @@ struct Life {
       }
       if (g.kit & FG_RUN) {
         n.dread = .05f;
-        n.from = p - l.d * 9;
-        n.fuss = 5;
+        n.from = g.fearEnds>gTime ? g.fearFrom : p-l.d*9;
+        n.pendingFlinch=0; n.hearAgain=g.fearNext; n.fuss=std::max(3.f,g.fearEnds-gTime);
       }
       who[k] = q;
     }
@@ -53178,17 +54092,19 @@ struct Life {
         if (o.link < 0)
           f.mate = -1;
         else {
+          if (f.link!=o.link && at(f.link).rev==o.link && (o.kit&FG_RUN)) {f.lat=-f.lat; f.to=-f.to;}
           f.link = o.link;
           f.s = o.s;
           f.v = o.v;
           f.kit = (f.kit & ~(FG_STILL | FG_RUN)) | (o.kit & (FG_STILL | FG_RUN));
+          if (o.kit & FG_RUN) {f.fearFrom=o.fearFrom; f.fearNext=o.fearNext; f.fearEnds=o.fearEnds;}
         }
       } else {
         float want = f.kit & FG_RUN ? 4.5f : f.want;
         if (l->kind == WalkNet::CROSS) want = std::max(want, 1.5f);
         if (f.s > l->len - .1f) {
           if (f.next < 0) {
-            f.next = choose(f.kit & FG_JOG, f.link);
+            f.next = choose(f.kit & FG_JOG, f.link, f.kit & FG_RUN ? &f.fearFrom : nullptr);
             if (at(f.next).kind == WalkNet::CROSS && at(f.next).nd < 0 && l->kind == WalkNet::CROSS) f.next = l->rev;
             f.wait = 0;
           }
@@ -53210,7 +54126,7 @@ struct Life {
         f.s += f.v * h;
         f.lat += clampf(f.to - f.lat, -.6f * h, .6f * h);
         f.kit = f.v < .1f ? f.kit | FG_STILL : f.kit & ~FG_STILL;
-        if (f.kit & FG_RUN && (f.wait += h) > 9) f.kit &= ~FG_RUN, f.wait = 0;
+        if ((f.kit & FG_RUN) && gTime>=f.fearEnds) f.kit &= ~FG_RUN, f.wait = 0;
       }
       if ((tick / 2 + i) % 16 == 0) {
         const auto &q = at(f.link);
@@ -53279,9 +54195,11 @@ struct Life {
       vec3 d = n.p - me;
       float L = len(flat(d));
       const bool hid = L > 24 && !seen(n.p);
+      const bool visibleFall=n.rag>=0 && (!rag[n.rag].settled() || rag[n.rag].upT>=0) &&
+          L<=135.f && (L<24.f || seen(n.p));
       if (L > rIn + 5 && demote(i))
         count--;
-      else if (L > rIn + 45 || fabsf(d.y) > 40 || (hid && (L > rIn + 8 || (spd > 7 && L > 45) || count > wantIn + 14 || n.downT > 40))) {
+      else if (!visibleFall && (L > rIn + 45 || fabsf(d.y) > 40 || (hid && (L > rIn + 8 || (spd > 7 && L > 45) || count > wantIn + 14 || n.downT > 40)))) {
         drop(i);
         count--;
       } else if (n.on && gEnv.rain > .3f && !n.kit && !n.jog && n.mode == M_WALK && !n.look.hold && r.chance(.08f))
@@ -53322,11 +54240,11 @@ struct Life {
     flock(dt);
     return hit;
   }
-  void write(Snap &s) const {
-    for (int i = 0; i < NPC_N; i++) {
+  void write(Snap &s, int only = -1) const {
+    for (int i = only>=0?only:0, end=only>=0?only+1:NPC_N; i < end; i++) {
       const Npc &n = npc[i];
       NpcS o;
-      if (!n.on) {
+      if (!n.on || (gTime<n.doorUntil && n.rag<0)) {
         s.npc[i] = o;
         continue;
       }
@@ -53395,6 +54313,7 @@ struct Life {
       }
       s.npc[i] = o;
     }
+    if(only>=0) return;
     for (int i = 0; i < FAR_N; i++) {
       const Fig &f = fig[i];
       FarS &o = s.far[i];
@@ -53510,7 +54429,11 @@ struct Traffic {
     uint32_t ticket = 0;
     long at = 0;
     int lights = 0;
+    bool exchanged=false;
+    int16_t keptSeat[4]={-1,-1,-1,-1}; uint16_t keptClear=0;
     bool shut = false, run = false, limp = false, late = false, vacant = false;
+    float dart=0, dartSide=0, dartRetry=-1; bool darting=false, straightRush=false; // short blocked-road response, never a new body or position
+    float alarmAgain=-1, rush=.65f; // hear each burst as one incident; urgency eases as quiet returns
     vec3 fear;  // at: tick of the last move    // ticket: order of entering the junction; run: going through on this yellow; late: the brakes are on
     float cd[3] = {};
     char why = 0;  // why: what the junction in front makes him wait for: l the light, x no room beyond it, c somebody crossing, y right of way (for tests).
@@ -53543,7 +54466,7 @@ struct Traffic {
     vec3 p;
     float yaw = 0;
     int8_t kind = -1;
-    bool locked = false;
+    bool locked = false, authored = false;
     vec3 col;
     int car = -1;
     float gone = -INF;
@@ -53595,7 +54518,12 @@ struct Traffic {
   uint32_t tickets = 0;
   vec3 last{1e6f, 0, 0}, mid{1e6f, 0, 0}, spotMid{1e6f, 0, 0};
   float actT = 0, jam = 0, hum = 0, hornAt = 0, clock_ = 0, ease = 1;
+  // One passenger contract, pinned by generation (not a recyclable vehicle or agent index).
+  uint32_t cabGen = 0, cabAfterSkip = 0;
+  bool cabBeckoning = false;
+  std::vector<int> cabNext;
   bool ready = false;
+  int parkClose = 0;
   int kerb = 0;  // ease: share of the usual traffic, set by a running job every tick. clock_: the time the drivers live in; behind gTime while the streets are
                  // being filled. kerb: parked cars close enough to want a slot
   float px_[32] = {};
@@ -53627,6 +54555,7 @@ struct Traffic {
 
  private:
   friend struct TrafficTest;
+  friend struct CabRide;
   void reset(vec3 c);
   void survey();
   void coverage(vec3 c);
@@ -53637,7 +54566,7 @@ struct Traffic {
   void refill(vec3 c);
   float density(int lane) const;
   int kindFor(int lane);
-  bool put(int lane, float s, bool open);
+  bool put(int lane, float s, bool open, int requested = -1);
   void drop(Agent &a);
   int pick(const Agent &a, int lane);
   void extend(Agent &a, int from);
@@ -53646,7 +54575,7 @@ struct Traffic {
   void move(int i, float dt);
   void stand(Agent &a);
   bool beside(const Agent &a, float lat);
-  float space(const Agent &a, int me, float way, int *who = nullptr) const;
+  float space(const Agent &a, int me, float way, int *who = nullptr, int omit=-99) const;
   Hit probe(const Agent &a, float lat, float margin);
   float junction(Agent &a, float &hold);
   void gather_(const Agent &a, float reach);
@@ -53654,10 +54583,14 @@ struct Traffic {
   void promote(vec3 c);
   void sync(int i, float dt);
   void crashed(int i, float dt);
-  bool rejoin(Agent &a);
+  bool rejoin(Agent &a,bool rolling=false);
+  bool canDart(const Agent &a,const Vehicle &v) const;
+  bool dartSoon(const Agent &a,const Vehicle &v) const;
+  void dartDrive(int i,float dt);
   void getOut(Agent &a, int mood);
   void parked(vec3 c);
   void hear(vec3 c);
+  void alarmDriver(Agent &a, vec3 source, float level);
   void blow(Agent &a, float loud);
   void record();
   float rearOf(const Agent &a) const { return VEH[a.kind].axF + VEH[a.kind].half.x; }
@@ -53681,6 +54614,7 @@ struct Actor {  // slot k is person NPC_N + k for everybody else (life.npc, Snap
     POST,
     FLEE
   };  // walking his round or standing about; after the player; back to his car; keeping to a spot and shooting from there; running for his life
+  float doorUntil=-1; int homeSeat=-1; bool boardingBody=false; // retain the same actor until the doorway has handed them to the seat
   bool on = false, hostile = false, out = false;
   int id = 0, role = AR_COP, job = BEAT, unit = -1, weapon = WP_PISTOL, rag = -1, turn = 0, blow = 0, shots = 0,
       block = -1;  // out: he will not get up again. unit: the car he belongs to. turn: which way round he goes about an obstacle
@@ -53695,11 +54629,12 @@ struct Actor {  // slot k is person NPC_N + k for everybody else (life.npc, Snap
 };
 struct Squad {  // a car with people in it who act together
   enum Task { PATROL, CHASE, BLOCK, LEAVE, CROOK, ANSWER };
-  bool on = false, law = true, boots = false;
+  bool on = false, law = true, boots = false, wantOff=false, retire=false;
   int car = -1, crew = 2, task = CHASE, rank = 0, weapon = WP_PISTOL, foe = -1;
   uint32_t gen = 0;
   Pilot pilot;
   float t = 0, still = 0, fire = 2, over = 0, toT = 0;
+  float stoppedFor=0, curbBeat=0, nextCurbBeat=0, regroupUntil=0, remountGrace=0;
   vec3 to, was;  // crew: how many are inside; boots: a Boot Boy's crew; rank: 0 the closest pursuer; foe: vehicle it is after, -1 the player; CROOK: runs from
                  // the police; ANSWER: somebody has called them to that place. was: velocity a tick ago
 };
@@ -53730,9 +54665,10 @@ struct Police {
   };
   std::vector<Report> calls;
   vec3 last, heroV;
-  float unseen = 0, evade = 0, shown = 0, armed = 0, fought = 0, crimeT[4] = {}, spawnT = 0, blockT = 12, heliT = 0, rankT = 0, crookT = 140, answerT = 0,
+  float unseen = 0, evade = 0, shown = 0, armed = 0, fought = 0, crimeT[5] = {}, spawnT = 0, blockT = 12, heliT = 0, rankT = 0, crookT = 140, answerT = 0,
         hurtT = 0, hp0 = 1, talkT = 0, beatT = 0;
   uint32_t known = 0;
+  bool leadKnown = false;
   int shooters = 0, melee = 0, quick = 0;
   long tick = 0;
   float cap = 5, grip = 1;  // faces: looks by person number, so that a replay can still show who has left. last: where he was last seen; unseen: seconds ago;
@@ -53745,11 +54681,11 @@ struct Police {
     for (int &i : ragOf) i = -1;
   }
   void step(float dt);
-  void write(Snap &s) const;
+  void write(Snap &s, int only = -1) const;
   void draw(MB &b, const Snap &s, const View &v);
   void crime(
       float stars, int least, vec3 p,
-      bool certain = false);  // something the law minds: adds stars (fewer the more there are), at least `least`, if anybody saw it; certain: no witness needed
+      bool certain = false, bool occupantSaw = false);  // add heat when witnessed, unless certain
   void raise(float stars, int least) { hero.heat = std::max(hero.heat, std::min(cap, std::max(hero.heat + stars / (1 + .45f * hero.heat), least - .7f))); }
   void clear();  // resprayed, changed, forgiven: nobody looks for him any more
   void bribe() {
@@ -55445,7 +56381,8 @@ static Skater sk8;
 // ============================================================================
 
 static Look crewOf(const Vehicle &c) {
-  if (c.s().cls == VC_CAR) return CarArt::crewLook(c.gen, c.driver);
+  if(c.wornSeat[0]>=0 && c.driver!=DR_PLAYER) return seatedLook(c.wornSeat[0]);
+  if (c.s().cls == VC_CAR) return stockDriverLook(c.gen,c.driver);
   VehS o;
   o.gen = c.gen;
   o.kind = (int16_t)c.kind;
@@ -55453,6 +56390,13 @@ static Look crewOf(const Vehicle &c) {
   o.col = c.col;
   return driverLook(o);
 }  // the person seen at the controls, for when he is pulled out
+// Shared collision bridge for the separately drawn mission cast.
+struct SceneCastHit { int key=-1,car=-1,seat=-1; bool head=false,ingress=false; Skel pose{}; };
+static constexpr int PED_CAST=PED_HERO+1;
+static bool scriptedDoor(const Vehicle&,int);
+static float sceneCastRay(vec3,vec3,float,SceneCastHit&);
+static void sceneCastImpact(const SceneCastHit&,float,vec3,vec3);
+static void sceneCastSeatImpact(Vehicle&,int,bool,float);
 struct Player {
   // ---- state ----
   enum Act { A_MOVE, A_AIR, A_LAND, A_ROLL, A_CLIMB, A_VAULT, A_FENCE, A_HIT };
@@ -55640,6 +56584,7 @@ struct Player {
   static float floorAt(vec3 p, float yMax) { return std::max(W.ground(p.x, p.z, yMax).y, carsGround(p, yMax, nullptr)); }
   // Room for a man here? Checks walls, vehicles and that the floor is where we think it is.
   static bool roomAt(vec3 p, int skip = -1) {
+    if (!inPlayableCity(p, .28f)) return false;
     vec3 q = p, n;
     if (W.collide(q, .27f, .42f, 1.6f, n) && len(q - p) > .04f) return false;
     for (auto &c : cars.v)
@@ -55650,6 +56595,7 @@ struct Player {
   }
   // Somewhere to stand near p, trying wider and wider rings.
   static vec3 freeNear(vec3 p, float yMax) {
+    p = keepInPlayableCity(p, .65f);
     for (float R = 0; R < 9; R += .7f)
       for (int k = 0; k < (R > 0 ? 12 : 1); k++) {
         float a = TAU * k / 12;
@@ -55980,8 +56926,7 @@ struct Player {
       p.z = p0.z;
       hv = {0, 0, 0};
     }
-    p.x = clampf(p.x, MAP_X0 - 5.4f, MAP_X1 - 3);
-    p.z = clampf(p.z, MAP_Z0 - 3.4f, MAP_Z1 + 3.4f);
+    stopAtCityEdge(p, hv, .29f);
     for (auto &q : life.npc)
       if (q.on) {
         vec3 d = flat(p - q.p);
@@ -56110,7 +57055,7 @@ struct Player {
     sneaking = in.down[K_X] && ground;
     bool sprint = in.down[K_MANUAL] && wl > .1f && !aiming && windedT <= 0;
     if (sprint) {
-      hero.stamina -= dt / 14;
+      if (!sandbox.endlessStamina) hero.stamina -= dt / 14;
       if (hero.stamina <= 0) {
         hero.stamina = 0;
         windedT = 2.5f;
@@ -56225,7 +57170,7 @@ struct Player {
     float wl = len(w);
     bool fast = in.down[K_MANUAL] && windedT <= 0 && wl > .1f;
     if (fast) {
-      hero.stamina -= dt / 10;
+      if (!sandbox.endlessStamina) hero.stamina -= dt / 10;
       if (hero.stamina <= 0) windedT = 3;
     } else
       hero.stamina = std::min(1.f, hero.stamina + dt / 14);
@@ -56318,6 +57263,93 @@ struct Player {
 
   // ---- fists, bat and guns ----
   float lungeV = 0, stow = 0, stowT = 0;  // stow: the board is under his arm at 0 and on his back at 1
+  // Play-space and render share a pose. Broaden first, and solve only the actors
+  // near this line: walking, ducking, seated, mid-roll and ragdolls stay aligned.
+  static Skel hitPose(int i,bool *visible=nullptr) {
+    static Snap frame; // scratch storage for the one pose; never written to a replay or save
+    frame.t=gTime;
+    if(i<NPC_N) life.write(frame,i); else police.write(frame,i-NPC_N);
+    const Look &look=i<NPC_N?life.npc[i].look:police.a[i-NPC_N].look;
+    if(visible && !(*visible=frame.npc[i].id>=0))return Skel();
+    return personSkel(frame.npc[i],look,frame);
+  }
+  static float bodyModelRay(const Skel &p,float sc,vec3 o,vec3 d,float limit,bool &head) {
+      const float h=npcBallRay(o,d,p.j[J_HEAD],.142f*sc,limit);
+      float body=limit;
+      auto limb=[&](int a,int b,float r){body=npcLimbRay(o,d,p.j[a],p.j[b],r*sc,body);};
+      limb(J_CHEST,J_PELVIS,.177f); limb(J_SHL,J_SHR,.107f);
+      body=npcLimbRay(o,d,p.j[J_CHEST],lerp(p.j[J_NECK],p.j[J_CHEST],.35f),.108f*sc,body);
+      for(int q=0;q<2;q++){
+        int arm=q?J_SHR:J_SHL,leg=q?J_HIPR:J_HIPL;
+        limb(arm,arm+1,.072f);limb(arm+1,arm+2,.065f);
+        limb(leg,leg+1,.105f);limb(leg+1,leg+2,.083f);
+      }
+      head=h<body;return std::min(h,body);
+  }
+  struct MovingSeatHit {
+    int car=-1,seat=-1,foot=-1;
+    bool door=false,head=false;
+    Skel pose{};
+  };
+  // Riders and people part-way through a door use their rendered joints, not the
+  // ordinary car-body bounding box or a ghost standing at the destination.
+  static float movingSeatRay(vec3 o,vec3 d,float limit,int by,MovingSeatHit &out) {
+    float nearest=limit;
+    if(by!=DR_PLAYER)return nearest;
+    for(const Vehicle &c:cars.v) {
+      if(!c.on || c.wrecked) continue;
+      const vec3 center=c.p+vec3{0,.9f,0};const float u=clampf(dot(center-o,d),0.f,nearest);
+      const vec3 broad=center-o-d*u;float reach=c.s().half.x+2.6f;
+      if(dot(broad,broad)>reach*reach)continue;
+#ifdef GRIDLOCK_DOOR_POSE_API
+      if(c.boardingUntil>gTime) {
+        for(int q=0;q<16;++q) {
+          vec3 point;int foot=-1;bool into=false;Skel shape;
+          if(!currentDoorHead(c,q,point,foot,into,&shape) || (foot<0 && scriptedDoor(c,q)))continue;
+          if(into ? (q==0 ? c.driver<=DR_PLAYER || c.driverDisabled() : bool((c.passengerDown>>q)&1u)) :
+                    (foot<0 || foot>=NPC_ALL || (foot<NPC_N ? (!life.npc[foot].on || life.npc[foot].hp<=0) :
+                    (!police.a[foot-NPC_N].on || police.a[foot-NPC_N].out || police.a[foot-NPC_N].hp<=0))))continue;
+          bool head=false;const float k=bodyModelRay(shape,1.f,o,d,nearest,head);
+          if(k<nearest){nearest=k;out.car=c.id;out.seat=q;// Once their hips are actually inside a closed cabin, a boarding officer belongs to the supported seat.
+            const bool supported=into && c.s().cls==VC_CAR && fabsf(c.local(shape.j[J_PELVIS]).z)<=c.s().half.z*.83f;
+            out.foot=into&&(foot<NPC_N || supported)?-1:foot;out.door=true;out.head=head;out.pose=shape;}
+        }
+      }
+#endif
+      if(c.s().cls==VC_CAR || c.driver<=DR_PLAYER || c.driverDisabled() || !reactionSeatPresent(c,0))continue;
+      const VehS v=bikeSnap(c);const Look look=driverLook(v);
+      const Skel shape=riderSkel(v,look,c.kind==VK_BMX?.5f:0.f);
+      bool head=false;const float k=bodyModelRay(shape,clampf(look.scale,.75f,1.3f),o,d,nearest,head);
+      if(k<nearest){nearest=k;out.car=c.id;out.seat=0;out.foot=-1;out.door=false;out.head=head;out.pose=shape;}
+    }
+    return nearest;
+  }
+  static float livingNpcRay(vec3 o,vec3 d,float limit,int by,int self,int &who,bool &head) {
+    who=-1; head=false; float nearest=limit;
+    for(int i=0;i<NPC_ALL;++i) {
+      const auto &n=life.npc[i];
+      if(!n.on || i==self)continue;
+      if(i<NPC_N) {if(n.hp<=0)continue;}
+      else {
+        const auto &a=police.a[i-NPC_N];
+        if(!a.on || a.out || a.hp<=0 || ((by==DR_COP || by==DR_GANG) && ((a.role==AR_THUG)==(by==DR_GANG)))) continue;
+      }
+      vec3 center=n.p+vec3{0,.85f,0};
+      if(i<NPC_N && n.rag>=0) center=life.rag[n.rag].p[J_CHEST];
+      if(i>=NPC_N && police.a[i-NPC_N].rag>=0) center=police.rag[police.a[i-NPC_N].rag].p[J_CHEST];
+      const float k=clampf(dot(center-o,d),0.f,nearest);
+      const vec3 e=center-(o+d*k);
+      if(dot(e,e)>2.4f*2.4f) continue;
+      const auto &look=i<NPC_N?n.look:police.a[i-NPC_N].look;
+      const float sc=clampf(look.scale,.75f,1.3f);
+      bool visible=false; const Skel p=hitPose(i,&visible);
+      if(!visible) continue;
+      bool isHead=false;
+      const float t=bodyModelRay(p,sc,o,d,nearest,isHead);
+      if(t<nearest){nearest=t;who=i;head=isHead;}
+    }
+    return nearest;
+  }
   vec3 chestOf(int i) const {
     const auto &n = life.npc[i];
     if (i < NPC_N && n.rag >= 0) return life.rag[n.rag].p[J_CHEST];
@@ -56360,7 +57392,7 @@ struct Player {
   }
   vec3 muzzle() const {
     vec3 h = sk.j[J_HAR];
-    return h + aimDir * (hero.weapon == WP_SMG ? .46f : .24f) + vec3{0, .08f, 0};
+    return h + aimDir * (handTip(hero.weapon) + .05f) + vec3{0, .08f, 0};
   }
   void arms(const Input &in, float dt) {
     for (int k = 0; k < WP_N; k++)
@@ -56383,7 +57415,7 @@ struct Player {
     if (!q || (lockNpc >= 0 && (!life.npc[lockNpc].on || len(chestOf(lockNpc) - eye) > 55)) || (lockCar >= 0 && !cars.v[lockCar].on)) lockNpc = lockCar = -1;
     if (int a, b; lockNpc >= NPC_N && life.npc[lockNpc].rag >= 0 && pick(eye, aimDir, 42, .55f, a, b) && a >= NPC_N)
       lockNpc = a;  // one policeman down: on to the next
-    bool fire = gunOut() && ((hero.weapon == WP_SMG ? in.down[K_KICK] || in.down[K_FIRE] : in.hit[K_KICK] || in.hit[K_FIRE]));
+    bool fire = gunOut() && (((hero.weapon == WP_SMG || hero.weapon == WP_RIFLE) ? in.down[K_KICK] || in.down[K_FIRE] : in.hit[K_KICK] || in.hit[K_FIRE]));
     aiming = free && (q || mouse || (gunOut() && (holdT > 0 || fire)));
     if (aiming) {
       vec3 at;
@@ -56394,8 +57426,21 @@ struct Player {
       else if (mouse) {
         float t = W.ray(camEye + hero.look * 2.2f, hero.look, 120);
         int c = -1;
-        t = carsRay(camEye + hero.look * 2.2f, hero.look, t, &c);
-        at = camEye + hero.look * (t + 2.2f);
+        const vec3 o = camEye + hero.look * 2.2f;
+        const float stop = std::min(t, W.sight(o, hero.look, t, true));
+        t = carsRay(o, hero.look, stop, &c);
+        float glass;
+        int pane;
+        if (c >= 0) {
+          const float seated = cabinRay(cars.v[c], o, hero.look, stop, glass, pane);
+          if (pane >= 0) t = seated + .12f; // converge the crosshair and the actual shot inside the arcade hit volume
+        }
+        int directNpc=-1; bool directHead=false;
+        t=livingNpcRay(o,hero.look,t,DR_PLAYER,-1,directNpc,directHead);
+        MovingSeatHit moving;
+        t=movingSeatRay(o,hero.look,t,DR_PLAYER,moving);
+        SceneCastHit named;t=sceneCastRay(o,hero.look,t,named);
+        at = o + hero.look * t;
         if (dot(at - eye, hero.look) < 2) at = eye + hero.look * 20;
       } else {
         int n, c;
@@ -56413,7 +57458,7 @@ struct Player {
     hero.aim = aimW;
     if (!gunOut() && aiming && lockNpc < 0 && !mouse && !q) aiming = false;
     if (fire && free && fireT <= 0) {
-      if (hero.ammo[hero.weapon] <= 0) {
+      if (!sandbox.unlimitedAmmo && hero.ammo[hero.weapon] <= 0) {
         snd.play(SX_CLICK, .5f);
         fireT = .35f;
       } else
@@ -56500,9 +57545,21 @@ struct Player {
       return;
     }
     int c = -1;
-    float t = carsRay(o, f, reach, &c);
+    vec3 surface = o;
+    float t = carsRay(o, f, W.ray(o, f, reach, true), &c);
+    if (bat) {
+      // The bat swings through more than shoulder height; short cars/hoods still get struck.
+      for (float dy : {.30f, .60f}) {
+        int near = -1;
+        const vec3 low = o - vec3{0, dy, 0};
+        const float u = carsRay(low, f, W.ray(low, f, c >= 0 ? t : reach, true), &near);
+        if (near >= 0) c = near, t = u, surface = low;
+      }
+    }
     if (c >= 0) {
+      o = surface;
       cars.hurt(c, o + f * t, f, bat ? .03f : .008f, 0);
+      if (bat) noteVehAttack(cars.v[c], o + f * t, false, DR_PLAYER, false);
       snd.play(SX_THUD, .7f, 0, bat ? 1.2f : 1);
       gEvents.push(EV_PUNCH, o + f * t, 1, -1, 0);
       shake = std::max(shake, .08f);
@@ -56513,22 +57570,100 @@ struct Player {
       gEvents.push(EV_PUNCH, o, .5f, -1, 0);
     }
   }
+  // The Comet is deliberately arcade-only: a fixed-speed glowing puck. The
+  // same effect log records its visible trail for both live play and replay.
+  struct Comet { vec3 p, dir; float left=0, trail=0; vec3 lastInk{}; bool hasInk=false; };
+  std::array<Comet, 8> comets{};
+  void cometPop(vec3 p,int directCar) {
+    // Audiovisual accent only. Both impact paths still publish exactly one blast.
+    fx.ask(Fx::A_COMET_BLOOM,p,{});
+    noiseAt(SX_COMET_TAIL,p,.64f);
+    // The existing wreck event owns NPC/player blast damage. Never emit a
+    // second overlapping blast when a direct vehicle hit already made one.
+    if(directCar>=0 && !cars.v[directCar].wrecked) {
+      cars.explode(directCar,DR_PLAYER);
+      return;
+    }
+    fx.explode(p,1.05f);
+    noiseAt(SX_BOOM,p,1.f,.92f);
+    gEvents.push(EV_EXPLODE,p,1,-1,DR_PLAYER);
+    for(auto &c:cars.v) {
+      if(!c.on || c.wrecked) continue;
+      vec3 center=c.at({0,c.s().cy,0}), diff=center-p;
+      float l=len(diff);
+      if(l>=8 || !W.clear(p,center)) continue;
+      const float k=1-l/8;
+      vec3 push=norm(diff+vec3{0,.4f,0});
+      cars.hurt(c.id,center,push,.82f*k,DR_PLAYER);
+      c.mode=VM_SIM; c.lane=-1; c.idle=0;
+      c.v+=push*(6.f*k*clampf(1500.f/c.s().mass,.2f,1.3f));
+      noteVehAttack(c,p,true,DR_PLAYER,false);
+    }
+  }
+  void stepComets(float dt) {
+    for(auto &q:comets) if(q.left>0) {
+      if(!q.hasInk){q.lastInk=q.p;q.hasInk=true;}
+      const float step=std::min(q.left,dt*38.f);
+      float stop=W.sight(q.p,q.dir,step,true);
+      int car=-1;
+      stop=carsRay(q.p,q.dir,stop,&car);
+      for(const auto &n:life.npc) {
+        if(!n.on || n.rag>=0)continue;
+        vec3 delta=n.p+vec3{0,.96f,0}-q.p;
+        const float u=clampf(dot(delta,q.dir),0,stop);
+        if(dot(delta-q.dir*u,delta-q.dir*u)<.48f*.48f){stop=u;car=-1;}
+      }
+      vec3 p=q.p+q.dir*stop;
+      if(p.y<terrainY(p.x,p.z)+.05f) {
+        stop=0; car=-1; p.y=terrainY(p.x,p.z)+.06f;
+      }
+      if(stop<step-1e-5f || step>=q.left-1e-5f) {q.left=0;cometPop(p-q.dir*.04f,car);continue;}
+      q.p=p; q.left-=step; q.trail-=dt;
+      if(q.trail<=0) {
+        q.trail+=.033f;
+        fx.ask(Fx::A_COMET_TRAIL,p,q.lastInk);q.lastInk=p;
+      }
+    }
+  }
+  vec3 arcadePaintTip(int w) const {
+    // Attach the painted flash to the animated shell. The simulation start
+    // remains muzzle(); retrofitting a hand pose must not change hit behavior.
+    Skel visible=sk;
+    const mat4 X=fitArcadeProp(visible,w,aimDir*aimW,kick,hero.yaw,look.fem);
+    return xform(X,{handTip(w),0,w==WP_RPG?.142f:.108f});
+  }
   void shoot() {
-    bool smg = hero.weapon == WP_SMG;
-    hero.ammo[hero.weapon]--;
-    fireT = smg ? .085f : .20f;
+    const bool smg=hero.weapon==WP_SMG, rifle=hero.weapon==WP_RIFLE, comet=hero.weapon==WP_RPG;
+    if (!sandbox.unlimitedAmmo) hero.ammo[hero.weapon]--;
+    fireT = comet ? 1.10f : rifle ? .155f : smg ? .085f : .20f;
     holdT = 1.1f;
     kick = 1;
     flashT = .045f;
     vec3 m = muzzle(), d = norm(aimAt - m);
     if (dot(d, aimDir) < .5f) d = aimDir;
-    float sp = (smg ? .022f : .007f) * (len(hv) > 1 ? 1.8f : 1);
+    if(comet) {
+      // Check the short space between the hands and the prop tip. A close
+      // wall must not let a newly spawned shot appear on the far side.
+      vec3 start=sk.j[J_HAR]+vec3{0,.08f,0};
+      vec3 reach=m-start; float L=len(reach); int vehicle=-1;
+      vec3 along=L>.001f ? reach/L : d;
+      float t=carsRay(start,along,W.sight(start,along,L,true),&vehicle);
+      const vec3 paint=arcadePaintTip(WP_RPG);
+      audibleGunshot(m,-1,DR_PLAYER,SX_COMET_RELEASE,.92f,1.f,.95f); fx.ask(Fx::A_COMET_LAUNCH,paint,d);
+
+      shake=std::max(shake,.16f);
+      if(t<L-.001f){cometPop(start+along*std::max(0.f,t-.04f),vehicle);return;}
+      for(auto &q:comets) if(q.left<=0) {q={m,d,100.f,0,paint,true};break;}
+      return;
+    }
+    float sp = (rifle ? .0025f : smg ? .022f : .007f) * (len(hv) > 1 ? 1.8f : 1);
     d = norm(d + r.dir() * sp);
-    snd.play(smg ? SX_SMG : SX_SHOT, .8f, 0, r.r(.96f, 1.04f));
-    fx.flash(m, d);
-    gEvents.push(EV_SHOT, m, 1, -1, 0);
+    audibleGunshot(m, -1, DR_PLAYER, smg ? SX_SMG : SX_SHOT, rifle ? .94f : .8f, rifle ? .78f : r.r(.96f, 1.04f), rifle ? 1.08f : 1.f);
+    const vec3 paint=rifle?arcadePaintTip(WP_RIFLE):m;
+    fx.flash(paint, d);
     shake = std::max(shake, smg ? .05f : .09f);
-    bullet(m, d, 90, smg ? .22f : .35f, 0, -1);
+    if(rifle)fx.burst(paint,d*150,1,0,{1.9f,5.9f,4.2f},.84f,.021f,Fx::SPARK,0,.042f);
+    bullet(m, d, rifle ? 115.f : 90.f, rifle ? .60f : smg ? .22f : .35f, DR_PLAYER, -1);
   }
 
   // What a bullet of his finds on a car besides sheet metal: a tyre, or the tank behind the back wheels, which does not take many.
@@ -56551,12 +57686,28 @@ struct Player {
     if (c.health <= 0) c.fireT = std::max(c.fireT, 4.6f);
   }
 
+  void noteVehAttack(Vehicle &c, vec3 at, bool gun, int by, bool seatedHit) {
+    if (c.wrecked) return;
+    const bool fresh = c.attackT <= 0 || (gun && !c.attackGun);
+    c.attackGun = gun;
+    c.attackT = 2.8f;
+    if (c.driver > DR_PLAYER && !c.driverDisabled() && (fresh || seatedHit)) {
+      c.driverFlinch = .58f;
+      if (fresh) {
+        noiseAt(gun ? SX_SCREAM : SX_SHOUT, c.at(c.s().seat), .63f, c.gen & 1 ? 1.28f : 1);
+        c.stuck = .22f;
+      }
+    }
+    if (fresh || seatedHit)
+      gEvents.push(EV_VEH_ATTACK, at, seatedHit ? 2.f : gun ? 1.f : 0.f, c.id, by, c.gen);
+  }
   // One bullet from anybody's gun. by is a DriverKind (0 the player), self the pedestrian who fired it, or -1. Returns how far it went.
   // Goes past people on the shooter's own side, who know to keep out of the line of fire.
   float bullet(vec3 o, vec3 d, float range, float dmg, int by, int self) {
     int sol = -1, car = -1, npc = -1;
     float t = W.sight(o, d, range, true);
     t = std::min(t, W.ray(o, d, t, true, &sol));
+    const float solid = t;
     int c = -1;
     float u = carsRay(o, d, t, &c);
     if (c >= 0) {
@@ -56569,35 +57720,129 @@ struct Player {
       float s = (-b - sqrtf(q)) / a, y = o.y + d.y * s;
       return s > 0 && y > p.y && y < p.y + h ? s : 1e9f;
     };
-    for (int i = 0; i < NPC_ALL; i++)
-      if (life.npc[i].on && i != self && !(i >= NPC_N && (by == DR_COP || by == DR_GANG) && (police.a[i - NPC_N].role == AR_THUG) == (by == DR_GANG))) {
-        float s = person(life.npc[i].p, life.npc[i].rag >= 0 ? .45f : 1.8f);
-        if (s < t) {
-          t = s;
-          npc = i;
-          car = -1;
-        }
-      }
+    bool headHit=false;
+    t=livingNpcRay(o,d,t,by,self,npc,headHit);
+    if(npc>=0) car=-1;
+    MovingSeatHit moving;
+    t=movingSeatRay(o,d,t,by,moving);
+    if(moving.car>=0){npc=moving.foot;car=npc>=0?-1:moving.car;headHit=moving.head;}
+    SceneCastHit named;
+    if(by==DR_PLAYER){t=sceneCastRay(o,d,t,named);if(named.key>=0){npc=car=-1;headHit=named.head;}}
     bool me = by != 0 && hero.mode != PM_CAR && person(hero.p, hero.mode == PM_RAGDOLL ? .5f : 1.8f) < t;
     if (me) {
       t = person(hero.p, 1.8f);
       if (t > 1e8f) t = 1;
+      const float hpBefore=hero.hp;
       hero.hurt(dmg * .3f);
+      fx.bloodHit(o+d*t,d,hpBefore-hero.hp);
       shake = std::max(shake, .25f);
+    }
+    int pane = -1,hitSeat=moving.seat;
+    float glassAt = 0;
+    if (!me && car >= 0 && moving.car<0 && by == DR_PLAYER) {
+      const float through = cabinRay(cars.v[car], o, d, solid, glassAt, pane, &headHit,&hitSeat);
+      if (pane >= 0) {
+        // The extra travel is still blocked by world geometry and any OTHER vehicle.
+        int other = -1;
+        if (carsRay(o, d, through, &other, car) < through)
+          pane = -1;
+        else
+          t = through;
+      }
     }
     vec3 at = o + d * t;
     float L = std::max(1.f, t);
     fx.add(o + d * .6f, d * 260, std::min(L / 260, .3f), .0045f, .003f, {8, 6, 3}, .9f, Fx::SPARK, 0);
     if (me) return t;
+    if(named.key>=0){sceneCastImpact(named,dmg,at,d);return t;}
     if (npc >= 0) {
-      life.hit(npc, at, d * (2.5f + dmg * 8) + vec3{0, .6f, 0}, dmg);
+      const float hp=npc<NPC_N?life.npc[npc].hp:police.a[npc-NPC_N].hp;
+      life.hit(npc, at, d * (2.5f + dmg * 8) + vec3{0, .6f, 0}, headHit ? std::max(dmg,hp) : dmg, by);
+#ifdef GRIDLOCK_DOOR_POSE_API
+      if(moving.door && moving.foot==npc) {
+        auto &v=cars.v[moving.car];
+        const bool down=npc<NPC_N ? life.npc[npc].hp<=0 : police.a[npc-NPC_N].hp<=0;
+        const int rag=npc<NPC_N?life.npc[npc].rag:police.a[npc-NPC_N].rag;
+        if(down || rag>=0) {
+          interruptDoor(v,moving.seat);
+          if(npc<NPC_N)life.npc[npc].doorUntil=-1;else police.a[npc-NPC_N].doorUntil=-1;
+          // Damage handlers preserve the visible transitional pose and velocities; do not start physics twice.
+
+        }
+      }
+#endif
       gEvents.push(EV_PED_HIT, at, 6, npc, by);
       noiseAt(SX_PUNCH, at, .5f, .8f);
     } else if (car >= 0) {
-      cars.hurt(car, at, d, dmg * .09f, by);
-      if (by == 0) softSpot(car, at, d);
-      fx.sparks(at, d * -3, 7);
-      noiseAt(SX_RICO, at, .35f, r.r(.9f, 1.2f));
+      Vehicle &v = cars.v[car];
+      if (pane >= 0 || moving.car>=0) {
+        const vec3 glass=pane<0 ? at : o+d*glassAt;
+        if(pane>=0)tearOff(v,pane,d*1.1f);
+        gDash.passengerCue=hitSeat>0;
+        auto seatHealth=[&](){return hitSeat>0 ? (v.passengerDown&(1u<<hitSeat)?0.f:std::max(0.f,.68f-v.passengerDamage[hitSeat])) : v.driverHp;};
+        const float hpBefore=seatHealth();
+        const bool hadSeat=hitSeat>0 ? !(v.passengerDown&(1u<<hitSeat)) : !v.driverDisabled();
+        const float previousDuck=v.displayedDuck(gTime);
+        if(hitSeat>0) {
+          v.passengerDamage[hitSeat]+=dmg;
+          if(headHit || v.passengerDamage[hitSeat]>=.68f) v.passengerDown|=uint16_t(1u<<hitSeat);
+        } else {
+          v.driverHp=headHit?0.f:std::max(0.f,v.driverHp-dmg);
+          v.mode=VM_SIM;v.lane=-1;v.in=VehCtl();
+          if(!v.driverDisabled())v.in.brk=1;
+        }
+        fx.bloodHit(at,d,hpBefore-seatHealth(),v.s().cls!=VC_CAR || moving.door);
+        if(moving.car<0)sceneCastSeatImpact(v,hitSeat,headHit,dmg);
+        v.blame = by;
+        noiseAt(SX_PUNCH, at, .45f, .8f);
+        gDash.driverCueT = 1.35f;
+        gDash.driverStopped=hitSeat>0 ? bool((v.passengerDown>>hitSeat)&1u) : v.driverDisabled();
+        if(hadSeat && gDash.driverStopped) {
+          v.settlingSeats|=uint16_t(1u<<hitSeat);v.seatFallAt[hitSeat]=gTime;
+          if(!hitSeat)v.driverStartDuck=previousDuck;
+        }
+        noteVehAttack(v, glass, true, by, true);
+#ifdef GRIDLOCK_DOOR_POSE_API
+        if(moving.door && gDash.driverStopped) {
+          bool handled=false;
+          // An ordinary passenger walking INTO a taxi has already relinquished their on-foot slot. Only
+          // transfer to a street rag while actually outside. Someone already in the seat settles there.
+          doorLedger.visit(v.id,v.gen,gTime,[&](const DoorTrip &trip){
+            if(trip.seat!=hitSeat || !trip.ingress)return;
+            if(supportedCabinPose(v,moving.pose)){handled=true;v.seatFallAt[hitSeat]=trip.end();return;}
+            if(trip.footNpc>=0 || !hitSeat || scriptedDoor(v,hitSeat))return;
+            handled=true;
+            const vec3 root=moving.pose.j[J_PELVIS];
+            if(life.eject(root,v.yaw(),trip.who,&moving.pose,carVel(v,root)+d*.60f,v.id,true)>=0) {
+              interruptDoor(v,hitSeat);
+              if(hitSeat<4)v.wornSeat[hitSeat]=-2;
+              v.clearedSeats|=uint16_t(1u<<hitSeat);
+              v.passengerDown&=~uint16_t(1u<<hitSeat);v.passengerDamage[hitSeat]=0;
+            } else v.seatFallAt[hitSeat]=trip.end();
+          });
+          if(!handled)interruptDoor(v,hitSeat);
+        }
+#endif
+        if(moving.car>=0 && !moving.door && v.s().cls!=VC_CAR && v.driverDisabled()) {
+          const Look look=driverLook(bikeSnap(v));
+          // Separate the defeated arcade rider once; an empty bicycle has no one to honk it.
+          life.eject(moving.pose.j[J_PELVIS],v.yaw(),look,&moving.pose,v.v,v.id,true);
+          v.driver=DR_NONE;v.engine=false; v.siren=false;v.in=VehCtl();v.locked=false;
+        }
+      } else {
+        // A purely cosmetic panel impact is not a physics impulse. If this
+        // roadworthy civilian car was already following a lane, keep its
+        // original controller and velocity, instead of braking then respawning it.
+        const bool rolling=v.mode==VM_RAIL && v.lane>=0 && v.driver==DR_CIVIL && traffic.slot[car]==v.gen &&
+                           v.gen!=traffic.cabGen && !v.stolen && !v.mission && v.hitT>.30f;
+        cars.hurt(car, at, d, dmg * .09f, by);
+        if (by == DR_PLAYER) softSpot(car, at, d);
+        if (rolling && !v.driverDisabled() && !v.wrecked && v.health>.35f && v.fireT<=0 && !(v.broken>>VP_WHEEL_FL & 15) &&
+            (police.holesGen[car]!=v.gen || !police.holes[car])) v.mode=VM_RAIL;
+        fx.sparks(at, d * -3, 7);
+        noiseAt(SX_RICO, at, .35f, r.r(.9f, 1.2f));
+        noteVehAttack(v, at, true, by, false);
+      }
     } else if (t < range - .1f) {
       bool hard = sol >= 0 && W.sol[sol].surf == SF_METAL;
       if (hard)
@@ -56615,7 +57860,7 @@ struct Player {
   bool swapped = false;  // where he last made headway on his way to a door
   static bool twoWheels(const Vehicle &c) { return c.s().cls != VC_CAR; }
   float homeSide(const Vehicle &c) const { return c.s().door.z < 0 ? -1.f : 1.f; }
-  vec3 doorLocal(const Vehicle &c, float sd) const {
+  static vec3 doorLocal(const Vehicle &c, float sd) {
     const VehSpec &s = c.s();
     return twoWheels(c) ? vec3{s.seat.x + .05f, 0, sd * (s.half.z * .5f + .42f)} : vec3{s.door.x - .42f, 0, sd * (s.half.z + .34f)};
   }
@@ -56628,7 +57873,7 @@ struct Player {
     int best = -1;
     float bd = 1e9f;
     for (auto &c : cars.v) {
-      if (!carNear(c, hero.p, 4)) continue;
+      if (!carNear(c, hero.p, 4) || gTime<c.boardingUntil) continue;
       if ((c.up().y < .35f && !twoWheels(c)) || c.wrecked || len(c.v) > 7.5f || (c.driver > 0 && c.kind == VK_BUS && len(c.v) > 5.5f)) continue;
       vec3 l = c.local(hero.p + vec3{0, .5f, 0}), h = c.s().half;
       float d = len(vec3{std::max(0.f, fabsf(l.x) - h.x), std::max(0.f, fabsf(l.y - c.s().cy) - h.y), std::max(0.f, fabsf(l.z) - h.z)});
@@ -56724,6 +57969,7 @@ struct Player {
     o.steer = c.steer;
     o.lean = c.lean;
     o.driver = 0;
+    o.dent = static_cast<int16_t>(c.dent); // keep skater and replay clothing in the same deformed vehicle as its shell
     o.spinF = c.spin[0];
     o.spinR = c.spin[2];
     return riderSkel(o, look, 0);
@@ -56734,14 +57980,15 @@ struct Player {
     for (int i : {(int)KP_SIDE, (int)KP_HTW, (int)KP_STW}) k.v[i] = -k.v[i];
     return k;
   }
-  vec3 handle(const Vehicle &c, float open) const {
+  static vec3 doorHandle(const Vehicle &c,float open,float side,float rear=0) {
     const VehSpec &s = c.s();
     float a = open * 1.12f * side;
-    vec3 hinge{s.door.x + .52f, s.cy + .10f, side * s.half.z}, h{-.92f, 0, .02f * side};
+    vec3 hinge{s.door.x + .52f + rear, s.cy + .10f, side * s.half.z}, h{-.92f, 0, .02f * side};
     return c.at(hinge + vec3{h.x * cosf(a) - h.z * sinf(a) * side, 0, h.z * cosf(a) - h.x * sinf(a)});
   }
+  vec3 handle(const Vehicle &c,float open) const { return doorHandle(c,open,side); }
   // Halfway in: bent under the roof with the inner leg already inside, or a leg over the saddle.
-  Skel ducking(const Vehicle &c, float yaw) const {
+  static Skel duckFor(const Vehicle &c,float yaw,float side,const Look& look,vec3 l,float ground) {
     const VehSpec &s = c.s();
     bool two = twoWheels(c);
     float seat = s.seat.y;
@@ -56751,13 +57998,19 @@ struct Player {
                        0,   .42f, std::max(.05f, seat - .42f), .18f, .2f,  .20f, .05f, .10f, .34f,  -.10f, .16f,
                        -.2f}};
     if (side > 0) k = mirrored(k);
-    vec3 l = doorLocal(c, side);
     l.z -= side * (two ? .16f : .26f);
     l.x += two ? 0 : .22f;
     vec3 p = c.at(l);
-    p.y = floorAt(doorSpot(c, side), c.p.y + .75f);
+    p.y = ground;
     if (p.y < c.p.y - .5f) p.y = c.p.y;
     return sized(solveBody(poseBody(p, yaw, k, look)), p, look.scale);
+  }
+  Skel ducking(const Vehicle &c,float yaw) const {
+    return duckFor(c,yaw,side,look,doorLocal(c,side),floorAt(doorSpot(c,side),c.p.y+.75f));
+  }
+  static Skel doorBlend(const Skel &a,const Skel &d,const Skel &s,bool ingress,float u) {
+    return ingress ? (u<.42f?blendSkel(a,d,smooth(0,.42f,u)):blendSkel(d,s,smooth(.42f,1,u))) :
+                     (u<.5f?blendSkel(s,d,smooth(0,.5f,u)):blendSkel(d,a,smooth(.5f,1,u)));
   }
   void entering(const Input &in, float dt) {
     if (target < 0 || !cars.v[target].on || len(cars.v[target].p - hero.p) > 14) {
@@ -56906,7 +58159,9 @@ struct Player {
       if (stT > tj && stT - dt <= tj) {
         jacked = true;
         Look who = crewOf(c);
-        c.driver = DR_NONE;
+        const bool disabled = c.driverDisabled();
+        emptyOut(c, -side); // take the passenger manifest before removing its driver
+        c.driver = DR_NONE;c.wornSeat[0]=-2;
         float sd = side;
         auto by = [&](float x) {
           vec3 q = c.at({dl.x - .75f, 0, x * (fabsf(dl.z) + .55f)});
@@ -56919,9 +58174,8 @@ struct Player {
         vec3 o = c.right() * sd - c.fwd() * .45f;  // pushed out of his own door when somebody climbs in at the other
         gEvents.push(EV_JACK, q, 0, target, 0);
         Skel seat = seated(c, who);
-        life.eject(q, atan2f(o.z, o.x), who, &seat, c.v + o * (two ? 2.6f : 4.f) + vec3{0, .5f, 0}, target);
-        emptyOut(c, -side);
-        snd.play(SX_SHOUT, .7f, 0, who.fem ? 1.6f : 1);
+        life.eject(q, atan2f(o.z, o.x), who, &seat, c.v + o * (two ? 2.6f : 4.f) + vec3{0, .5f, 0}, target, disabled);
+        if (!disabled) snd.play(SX_SHOUT, .7f, 0, who.fem ? 1.6f : 1);
       }
       if (stT > (two ? .36f : .62f)) {
         stage = S_IN;
@@ -56948,14 +58202,16 @@ struct Player {
     }
   }
   // Whoever else was on board does not stay for the ride: the fare of a cab, some of the people on a bus.
-  void emptyOut(const Vehicle &c, float sd) {
-    static const float X[] = {3.6f, 2.7f, -1.6f, -2.6f};
-    const bool bus = c.kind == VK_BUS;
-    for (int n = bus ? 4 : c.kind == VK_CAB && !(c.lights & VL_TAXI) ? 1 : 0; n-- > 0;) {
-      vec3 q = c.at({bus ? X[n] : -.9f, 0, sd * (c.s().half.z + .55f + .3f * (n & 1))});
-      q.y = floorAt(q, c.p.y + .7f);
-      if (roomAt(q, c.id)) life.stepOut(q, c.yaw() + sd * PI / 2, randomLook(r), 1);
+  void emptyOut(Vehicle &c, float sd) {
+    if (c.passengersOut) return;
+    if(c.kind==VK_BUS || c.kind==VK_CAB || c.kind==VK_POLICE) {
+      int seq[2]={}, count=c.kind==VK_BUS?16:4;
+      for(int seat=1;seat<count;++seat) if(seatedNpc(c,seat) && canWalkOutOfSeat(c,seat)){
+        const float wait=c.kind==VK_BUS ? .34f*seq[seat>=8]++ : 0.f;
+        alightLife(c,seat,1,wait);
+      }
     }
+    c.passengersOut=true;
   }
   void stopEnterOf(int i) {
     target = i;
@@ -57421,6 +58677,7 @@ struct Player {
     static const Input none;
     const bool over = hero.dead || hero.busted;
     const Input &k = over ? none : in;
+    if (hero.mode == PM_PASSENGER && !over) return;  // no controls, foot collisions, steering, or driver ownership
     if (over) {
       ending(dt);
     }
@@ -57515,7 +58772,7 @@ struct Player {
         k.v[q ? KP_RX : KP_LX] += .14f * fl * sinf(a);
       }
       BodyIn o = poseBody(b, hero.yaw, k, look, grip);
-      if (aimW > .02f) aimPose(o, aimDir, hero.weapon == WP_SMG, aimW, kick);
+      if (aimW > .02f) aimPose(o, aimDir, twoHandItem(hero.weapon), aimW, kick);
       return o;
     }
     if (idleClip >= 0 && act == A_MOVE) return poseBody(b, hero.yaw, keyAt(idler(), actT), look, grip);
@@ -57542,8 +58799,8 @@ struct Player {
     }
     if (grip > 0 && aimW < .5f)
       for (int q = 0; q < 2; q++)
-        if (q || hero.weapon == WP_SMG) {
-          if (hero.weapon == WP_SMG) {
+        if (q || twoHandItem(hero.weapon)) {
+          if (twoHandItem(hero.weapon)) {
             vec3 rt = cross(F, U), g = o.pelvis + F * .24f + U * .16f + rt * .08f;
             reachTo(o, q, q ? g : g + F * .16f - rt * .16f + U * .05f, -U + (q ? rt : -rt), 1, q ? rt * -.112f : U * .11f);
           } else if (len(o.pmR) < .1f)
@@ -57551,7 +58808,7 @@ struct Player {
         }
     if (aimW > .02f) {
       if (gunOut())
-        aimPose(o, aimDir, hero.weapon == WP_SMG, aimW, kick);
+        aimPose(o, aimDir, twoHandItem(hero.weapon), aimW, kick);
       else {
         PoseKey g = keyAt(CL_JAB, 0);
         BodyIn e = poseBody(b, hero.yaw, g, look, 1);
@@ -57608,7 +58865,7 @@ struct Player {
   }
   void pose(float dt) {
     const bool busy =
-        hero.mode != PM_FOOT || act == A_CLIMB || act == A_FENCE || act == A_ROLL || act == A_HIT || hero.weapon == WP_SMG || hero.busted || aimW > .2f;
+        hero.mode != PM_FOOT || act == A_CLIMB || act == A_FENCE || act == A_ROLL || act == A_HIT || twoHandItem(hero.weapon) || hero.busted || aimW > .2f;
     stowT = busy && !(hero.mode == PM_ENTER && stage == S_WALK) ? .8f : stowT - dt;
     stow = damp(stow, stowT > 0 ? 1 : 0, 11, dt);
     if (hero.mode == PM_RAGDOLL) {
@@ -57670,12 +58927,12 @@ struct Player {
     Skel a = sized(solveBody(b), hero.p, look.scale), d = ducking(c, c.yaw()), s = seated(c, look);
     if (stage == S_OUT) {
       float D = two ? .36f : .60f, u = sat((stT - (two ? 0 : .10f)) / (D - (two ? 0 : .10f)));
-      return u < .5f ? blendSkel(s, d, smooth(0, .5f, u)) : blendSkel(d, a, smooth(.5f, 1, u));
+      return doorBlend(a,d,s,false,u);
     }
     vec3 q = st0;
     a = moved(a, hero.p, hero.yaw, q, hero.yaw);
     float u = sat(stT / sitD);
-    return u < .42f ? blendSkel(a, d, smooth(0, .42f, u)) : blendSkel(d, s, smooth(.42f, 1, u));
+    return doorBlend(a,d,s,true,u);
   }
   void hold(BodyIn &b) const {
     float w = 1 - stow;
@@ -57754,12 +59011,152 @@ struct Player {
     b.box({.20f, 0, .112f}, {.004f, .003f, .008f});
     b.box({-.02f, 0, .112f}, {.008f, .008f, .007f});
     gun[WP_SMG].upload(m);
+
+    // Two fictional sidewalk-arcade props. These are solid, closed visual shells;
+    // their silhouettes and painted routes are designed for the tiny gameplay camera.
+    // The local axes match the other inventory meshes: x points along the prop.
+    auto block = [&](vec3 at, vec3 half, float radius, Finish f) {
+      b.st = f; b.roundBox(at, half, radius);
+    };
+    auto rod = [&](float x0, float x1, float z, float r0, float r1, Finish f, int sides=12) {
+      b.st=f; b.cyl({x0,0,z},{x1,0,z},r0,r1,sides);
+    };
+    auto side = [&](vec2 a, vec2 c, vec2 e, vec2 f, float y, Finish fin) {
+      b.st=fin;
+      if(y<0) b.quad({a.x,y,a.y},{c.x,y,c.y},{e.x,y,e.y},{f.x,y,f.y});
+      else    b.quad({f.x,y,f.y},{e.x,y,e.y},{c.x,y,c.y},{a.x,y,a.y});
+    };
+    const Finish ash=S(0x24313b,M_PAINT,.53f), ink=S(0x17222a,M_GRIP,.73f),
+                 silver=S(0x8eafb0,M_METAL,.37f,0,.58f), teal=S(0x258884,M_PAINT,.40f),
+                 cream=S(0xeee2ba,M_PAINT,.54f), sun=S(0xffb345,M_PAINT,.43f),
+                 persimmon=S(0xbd4e36,M_PAINT,.51f), graphite=S(0x344653,M_METAL,.43f,0,.39f);
+    m.clear();
+    // SWITCHBACK: a slim, long jade fairing. Two open sides of the rear yoke
+    // and a connected ochre butt distinguish it from the blocky old SMG.
+    block({.108f,0,.083f},{.177f,.035f,.055f},.011f,ash);
+    block({.223f,0,.112f},{.238f,.039f,.034f},.014f,teal);
+    rod(.429f,.61f,.108f,.026f,.024f,silver);
+    rod(.592f,.680f,.108f,.034f,.037f,graphite);
+    rod(.670f,.700f,.108f,.038f,.032f,cream);
+    block({.005f,0,.005f},{.025f,.022f,.062f},.009f,ink);
+    // Flat rubber fore-pad is physically joined to the jade housing and fills the
+    // left palm rather than leaving the underside suspended above the fingers.
+    block({.228f,0,.032f},{.068f,.026f,.018f},.010f,ink);
+    b.X=mTrans({.114f,0,-.013f})*mQuat(qaxis({0,1,0},-.27f));
+    block({0,0,0},{.033f,.021f,.076f},.009f,graphite);
+    block({0,0,-.061f},{.036f,.023f,.015f},.006f,sun); b.X=mat4();
+    for(float y : {-.020f,.020f}) {
+      b.st=teal; b.cyl({-.286f,y,.075f},{-.041f,y,.106f},.021f,.022f,8);
+      b.st=graphite; b.cyl({-.278f,y,-.021f},{-.036f,y,.065f},.016f,.020f,8);
+    }
+    block({-.281f,0,.033f},{.024f,.042f,.077f},.012f,sun);
+    block({-.300f,0,.027f},{.013f,.045f,.084f},.009f,ink);
+    block({.127f,0,.186f},{.073f,.018f,.012f},.006f,ash);
+    for(float xx : {.069f,.185f})block({xx,0,.163f},{.012f,.018f,.026f},.004f,ash);
+    for(float dir : {-1.f,1.f}) {
+      float y=dir*.0396f;
+      // 'S' route stripe, outlined by the dark jade paint.
+      side({.225f,.114f},{.254f,.114f},{.278f,.136f},{.249f,.136f},y,cream);
+      side({.265f,.091f},{.293f,.091f},{.316f,.112f},{.288f,.112f},y,sun);
+      for(int i=0;i<3;i++){float q=.335f+.036f*i;
+        side({q,.096f},{q+.012f,.096f},{q+.024f,.126f},{q+.012f,.126f},y,ash);}
+    }
+    gun[WP_RIFLE].upload(m);
+    // COMET: a short oversized solid bell, two painted collars, and an offset
+    // luggage-style carry handle. Blunt silhouette, no real mechanism inside.
+    m.clear();
+    const float z=.142f;
+    rod(-.338f,-.265f,z,.084f,.118f,graphite,12);
+    rod(-.268f,-.211f,z,.118f,.117f,cream,12);
+    rod(-.214f,.218f,z,.111f,.115f,persimmon,12);
+    rod(-.12f,-.087f,z,.117f,.117f,ash,12);
+    rod(.145f,.202f,z,.121f,.121f,sun,12);
+    rod(.198f,.315f,z,.116f,.099f,graphite,12);
+    rod(.308f,.376f,z,.099f,.126f,cream,12);
+    rod(.371f,.411f,z,.126f,.126f,ash,12);
+    rod(.408f,.480f,z,.121f,.137f,sun,10);
+    rod(.479f,.570f,z,.137f,.103f,sun,10);
+    rod(.567f,.626f,z,.103f,.027f,sun,10);
+    block({.001f,0,.017f},{.031f,.029f,.066f},.012f,ink);
+    block({.161f,0,.003f},{.039f,.030f,.063f},.009f,graphite);
+    block({-.172f,0,.008f},{.074f,.046f,.027f},.012f,ink);
+    for(float xx : {-.167f,.034f})
+      block({xx,0,.262f},{.017f,.020f,.032f},.006f,graphite);
+    block({-.065f,0,.290f},{.122f,.021f,.015f},.006f,cream);
+    for(float sign : {-1.f,1.f}) {
+      const float y=sign*.109f;
+      block({.026f,y,.154f},{.073f,.005f,.023f},.004f,ash);
+      side({-.028f,.142f},{.004f,.142f},{.029f,.166f},{-.004f,.166f},y+sign*.006f,cream);
+      side({.010f,.142f},{.031f,.142f},{.055f,.166f},{.036f,.166f},y+sign*.006f,sun);
+    }
+    gun[WP_RPG].upload(m);
   }
-  void drawItem(const Skel &k, int item, vec3 aim = {0, 0, 0}) {  // whatever anyone holds in the right fist: Weapon in the low bits, 16 for the muzzle flash.
+  // The artist's two sockets are inside the actual rear handle and fore pad.
+  // J_HA is a wrist, not a palm. Work from the very same curled-finger space
+  // as drawPerson/handMesh, including the hand template scale.
+  static bool fittedProp(int w) { return w==WP_RIFLE || w==WP_RPG; }
+  static vec3 gripSocket(int w,int hand) {
+    return hand ? (w==WP_RIFLE ? vec3{.005f,0,-.002f} : vec3{.001f,0,.005f})
+                : (w==WP_RIFLE ? vec3{.228f,0,.022f} : vec3{.161f,0,.005f});
+  }
+  static vec3 fingerAxis(vec3 wrist,vec3 elbow,vec3 pm,vec3 nu) {
+    vec3 fd=norm(wrist-elbow), t=projPlane(fd,pm);
+    if(len(t)<.15f) t=projPlane(-nu,pm);
+    if(len(t)<.01f) t=projPlane({1,0,0},pm);
+    return norm(t);
+  }
+  // Returns the transform used by the mesh and fits *both* animated hands
+  // to it. Run after snapshot interpolation: no camera-specific offset and
+  // no mismatch while lowering the prop, crouching, recoiling or replaying.
+  static mat4 fitArcadeProp(Skel &k,int w,vec3 aim,float spring,float heading,bool fem=false) {
+    const vec3 U{0,1,0}, fw=yawDir(heading), rt=cross(fw,U);
+    const vec3 nu=norm(k.j[J_NECK]-k.j[J_CHEST]);
+    const float a=sat(len(aim)), sc=clampf(len(k.j[J_CHEST]-k.j[J_PELVIS])/.36f,.72f,1.30f);
+    const bool comet=w==WP_RPG;
+    const vec3 carry=norm(fw*.90f-rt*.32f-U*(comet?.24f:.40f));
+    vec3 x=norm(lerp(carry,a>1e-4f?norm(aim):carry,a));
+    if(len(x)<.1f)x=fw;
+    vec3 side=cross(x,U);
+    if(len(side)<.07f)side=projPlane(rt,x);
+    side=norm(side);
+    vec3 z=norm(cross(side,x));
+    // Keep the mild long-prop follow-through in presentation; no change to simulation.
+    const float b=sqrtf(sat(spring)) * a;
+    x=norm(x+z*((comet?.15f:.047f)*b));
+    z=norm(cross(side,x));
+    vec3 ch=k.j[J_CHEST];
+    vec3 h=ch+(fw*lerp(.196f,.224f,a)+rt*lerp(.052f,.090f,a)+U*lerp(-.135f,.055f,a))*sc;
+    if(comet) h+=(rt*.018f-U*lerp(.017f,.057f,a))*sc; // nest the broad fairing below the eye line
+    h+=(-x*(comet?.064f:.031f)+z*(comet?.017f:.008f))*b;
+    mat4 X=frame(x,-side,z,h);
+    const float hs=fem?.84f:.93f;
+    for(int q=0;q<2;q++){
+      const int sh=q?J_SHR:J_SHL, el=q?J_ELR:J_ELL, ha=q?J_HAR:J_HAL, mark=q?J_PMR:J_PML;
+      const vec3 socket=xform(X,gripSocket(w,q));
+      const vec3 pm=q ? -side : norm(z*.87f+side*.49f);
+      const vec3 pole=q ? norm(-U*.78f+rt*.60f-fw*.18f) : norm(-U*.73f-rt*.75f-fw*.15f);
+      vec3 axis=x;
+      // The wrist-to-finger offset depends on the solved forearm. Converge on
+      // the curled palm centre without stretching either of the two bones.
+      for(int pass=0;pass<7;pass++){
+        k.j[ha]=socket-(axis*.070f+pm*.025f)*hs;
+        k.j[el]=ik2(k.j[sh],k.j[ha],UARM*sc,FARM*sc,pole);
+        axis=fingerAxis(k.j[ha],k.j[el],pm,nu);
+      }
+      k.j[mark]=k.j[ha]+pm*.112f;
+    }
+    return X;
+  }
+  void drawItem(const Skel &k, int item, vec3 aim = {0, 0, 0}, const mat4 *fitted=nullptr) {  // whatever anyone holds in the right fist: Weapon in the low bits, 16 for the muzzle flash.
                                                                   // aim: where a gun points, else along the forearm. Police use it too
     int w = item & 15;
     if (w <= 0 || w >= WP_N) return;
     if (!gun[w].n) makeGuns();
+    if(fitted) {
+      R.inst(&gun[w],*fitted);
+      if(item & 16) R.light(xform(*fitted,{handTip(w),0,w==WP_RPG?.142f:.108f}),vec3{3.8f,2.1f,.75f},3.6f);
+      return;
+    }
     vec3 h = k.j[J_HAR], fd = norm(h - k.j[J_ELR]), pm = k.j[J_PMR] - h;
     if (len(pm) < .05f) pm = restPalm(fd, cross(norm(k.j[J_CHEST] - k.j[J_PELVIS]), norm(k.j[J_SHR] - k.j[J_SHL])), {0, 1, 0}, 1);
     pm = norm(pm);
@@ -57775,17 +59172,23 @@ struct Player {
     mat4 X = frame(x, cross(z, x), z, o);
     R.inst(&gun[w], X);
     if (item & 16) {
-      vec3 m = xform(X, {w == WP_SMG ? .40f : .20f, 0, .075f});
+      vec3 m = xform(X, {handTip(w), 0, .075f});
       R.light(m, vec3{1, .72f, .35f} * 4.f, 3.6f);
     }
   }
   void draw(MB &b, const Snap &s, const View &v) {
     if (s.flags & SNF_HIDE) return;
     bool hide = false;
-    if (hide || len(v.eye - s.sk.j[J_HEAD]) < .42f) return;
-    drawPerson(b, s.sk, look, 0);
-    drawItem(s.sk, s.item, s.aim);
-    if (s.mode != PM_CAR && s.mode != PM_BIKE && s.mode != PM_SWIM) fx.feet(s.sk, len(s.pos - v.eye));
+    const bool driving = s.mode == PM_CAR && s.veh >= 0 && s.veh < VEH_MAX && s.veh_[s.veh].kind >= 0 &&
+                         VEH[s.veh_[s.veh].kind].cls == VC_CAR;
+    Skel cabin = driving ? driverSkel(s.veh_[s.veh]) : s.sk;
+    if (hide || len(v.eye - cabin.j[J_HEAD]) < .42f) return;
+    mat4 mounted;
+    bool fitted=s.mode==PM_FOOT && fittedProp(s.item & 15);
+    if(fitted)mounted=fitArcadeProp(cabin,s.item & 15,s.aim,s.itemSpring,s.heading,look.fem);
+    drawPerson(b, cabin, look, 0);
+    drawItem(cabin,s.item,s.aim,fitted ? &mounted : nullptr);
+    if (s.mode != PM_CAR && s.mode != PM_BIKE && s.mode != PM_PASSENGER && s.mode != PM_SWIM) fx.feet(s.sk, len(s.pos - v.eye));
   }
   // Cross hairs, or brackets round whoever is locked on. Drawn over the finished picture.
   void sight(const View &v, float a = 1) const {
@@ -57829,18 +59232,139 @@ struct Player {
     s.flags = hero.mode == PM_FOOT && ground ? SNF_GROUND : 0;
     if (hero.mode == PM_RAGDOLL && rag.upT < 0) s.flags |= SNF_BAIL;
     s.item = hero.mode == PM_FOOT && act != A_CLIMB && act != A_VAULT && act != A_FENCE ? hero.weapon | (flashT > 0 ? 16 : 0) : 0;
+    if(fittedProp(s.item & 15) && (hero.busted || act==A_ROLL)) s.item=0;
     s.aim = hero.mode == PM_FOOT && gunOut() ? aimDir * aimW : vec3{0, 0, 0};
+    s.itemSpring=kick;
     s.boardP = hero.p;
+    if (hero.mode == PM_PASSENGER) return;
     if (carried(s.boardP, s.boardQ)) s.flags |= SNF_BOARD;
-    if (hero.mode == PM_CAR && hero.veh >= 0) s.sk = seated(cars.v[hero.veh], look);
+    // The control update reads the vehicle before physics. Record camera/radar,
+    // chassis and seated actor from the same post-physics instant; no change
+    // to authoritative inputs, vehicle physics, contacts or their ordering.
+    if (hero.mode == PM_CAR && hero.veh >= 0) {
+      const Vehicle &c = cars.v[hero.veh];
+      s.pos = c.p; s.vel = c.v; s.heading = c.yaw();
+      s.sk = seated(c, look);
+    }
     if (hero.mode == PM_BIKE) {
       const Vehicle &c = cars.v[hero.veh];
+      s.pos = bikePos(c); s.vel = c.v; s.heading = bikeHeading(c);
       s.sk = riderSkel(bikeSnap(c), look, 0);
       s.flags |= bikeFlags(c);
     }
   }
 };
 static Player player;
+// The simulation transfers ownership once. The presentation tracks the whole crossing separately,
+// with the same reach IK, duck pose and two-stage pelvis/joint blend that F uses for the player.
+static uint32_t seatStyle(uint32_t gen) { return (gen*2654435761u)>>8; }
+static bool seatedNpc(const Vehicle& c,int seat) {
+  if(!c.on || seat<0 || seat>=16 || doorLedger.busy(c.id,c.gen,seat,gTime)) return false;
+  if(seat==0) return c.driver>DR_PLAYER;
+  if(seat<4 && c.wornSeat[seat]!=-1) return c.wornSeat[seat]>=0;
+  if((c.clearedSeats>>seat&1) || c.s().cls!=VC_CAR) return false;
+  if(c.passengerDown>>seat&1) return true;
+  if(c.passengersOut || c.driver<0) return false;
+  const uint32_t id=seatStyle(c.gen);
+  return c.kind==VK_BUS ? (seat>=2 && ((id>>(seat-2))&1)) :
+         c.kind==VK_POLICE ? (seat==1 && ((id>>5)&1)) :
+         c.kind==VK_CAB && c.driver!=DR_PLAYER && !(c.lights&VL_TAXI) && seat==int(2+(id>>6&1));
+}
+static Look seatWho(const Vehicle& c,int seat) {
+  if(seat<4 && c.wornSeat[seat]>=0) return seatedLook(c.wornSeat[seat]);
+  if(!seat) return crewOf(c);
+  const uint32_t id=seatStyle(c.gen);
+  const int k=c.kind==VK_POLICE ? CarArt::CREW-1 : (c.kind==VK_BUS ? id+(seat-2)*5 : id>>3)%(CarArt::CREW-1);
+  return CarArt::crewLook(k*31+5,k==CarArt::CREW-1?DR_COP:DR_CIVIL);
+}
+static vec3 doorAxis(const Vehicle& c,int seat,float side) {
+  const float sd=side ? side : c.kind==VK_BUS && seat>0 ? 1.f : (seat&1 ? 1.f : -1.f);
+  vec3 l=Player::doorLocal(c,sd);
+  if(seat>=2 && c.s().cls==VC_CAR)
+    l.x=c.kind==VK_BUS ? (seat>=8?-1.35f:3.58f) : CarArt::seatAnchor(c.kind,seat).x-.02f;
+  return l;
+}
+static vec3 doorFoot(const Vehicle& c,int seat,float side) {
+  vec3 p=c.at(doorAxis(c,seat,side)); p.y=Player::floorAt(p,c.p.y+.8f);
+  if(p.y<c.p.y-.65f) p.y=c.p.y; return p;
+}
+static float startDoor(Vehicle& c,int seat,bool in,const Look& who,vec3 foot,float yaw,float delay,float sd) {
+  doorLedger.reap(gTime);
+  // A scripted request may repeat while parked. Don't restart its clock or create another body.
+  float until=0; doorLedger.visit(c.id,c.gen,gTime,[&](const DoorTrip &d){if(d.seat==seat) until=d.end();});
+  if(until>0) return until;
+  DoorTrip d; d.car=c.id;d.gen=c.gen;d.kind=c.kind;d.seat=seat;d.at=gTime;d.delay=delay;d.ingress=in;d.who=who;d.foot=foot;d.yaw=yaw;
+  d.local=doorAxis(c,seat,sd); d.side=sgn(d.local.z);d.panel=(seat>=2 && (c.kind!=VK_BUS || seat>=8) ? 2:0)+(d.side>0);
+  doorLedger.events.push_back(d);
+  if(seat<4) c.wornSeat[seat]=in?(int16_t)gWardrobe.put(who):(int16_t)-2;
+  if(in && seat>0) {c.passengerDown&=~(1u<<seat);c.settlingSeats&=~(1u<<seat);c.passengerDamage[seat]=0;}
+  if(in)c.clearedSeats&=~(1u<<seat); else c.clearedSeats|=1u<<seat;
+  c.boardingUntil=std::max(c.boardingUntil,d.end());
+  return d.end();
+}
+static int alightLife(Vehicle& c,int seat,int mood,float delay,float side) {
+  if(!canWalkOutOfSeat(c,seat)) return -1;
+  const Look who=seatWho(c,seat);
+  vec3 q=doorFoot(c,seat,side);
+  if(!Player::roomAt(q,c.id)) {
+    const float other=doorAxis(c,seat,side).z>0?-1.f:1.f;
+    const vec3 alt=doorFoot(c,seat,other);
+    if(Player::roomAt(alt,c.id)){q=alt;side=other;}
+  }
+  const float yaw=mood==STREET_EXIT_CALM ? c.yaw() + (doorAxis(c,seat,side).z>0 ? .85f : -.85f) :
+    atan2f(hero.p.z-q.z,hero.p.x-q.x)+(mood==STREET_EXIT_FLEE?PI:0.f);
+  const int n=life.stepOut(q,yaw,who,mood);
+  if(n>=0) {life.npc[n].doorUntil=startDoor(c,seat,false,who,q,yaw,delay,side); doorLedger.events.back().footNpc=n;}
+  return n;
+}
+static Skel npcDoorPose(const DoorTrip& d,const VehS &o,float time) {
+  Vehicle c; c.kind=o.kind;c.p=o.p;c.q=o.q;c.steer=o.steer;c.dent=o.dent;c.lean=o.lean;
+  const bool two=c.s().cls!=VC_CAR;
+  const float t=std::max(0.f,time-d.at-d.delay), approach=two?.10f:.28f, finish=two?.48f:.77f;
+  vec3 outside=c.at(d.local);outside.y=d.foot.y;
+  // A boarding walk approaches the actual sill; an exiting actor ends on their real first footstep.
+  const float onto=d.ingress?smooth(0.f,approach,t):1-smooth(finish,finish+.21f,t);
+  const vec3 foot=lerp(d.foot,outside,onto);
+  const float face=c.yaw()+d.side*(-PI/2);
+  const float yaw=lerpAng(d.yaw,face,onto);
+  Move m; BodyIn b=moveBody(foot,yaw,m,d.who,time);
+  const int hand=d.side<0?0:1;vec3 U{0,1,0},F=yawDir(yaw),rt=cross(F,U);
+  if(!two){
+    float reach=d.ingress ? smooth(.01f,.14f,t)*(1-smooth(.22f,.38f,t)) : smooth(.61f,.72f,t)*(1-smooth(.82f,1.02f,t));
+    b.spine=norm(b.spine+F*(.12f*reach));
+    reachTo(b,hand,Player::doorHandle(c,d.swing(time),d.side,d.local.x-Player::doorLocal(c,d.side).x),-U+rt*(hand?.6f:-.6f),reach);
+  }
+  Skel stand=sized(solveBody(b),foot,d.who.scale);
+  Skel duck=Player::duckFor(c,c.yaw(),d.side,d.who,d.local,foot.y);
+  Skel sit;
+  if(!d.seat || two) sit=riderSkel(o,d.who,0);
+  else {
+    sit=carArt.seatPose(o.kind,d.seat,0);const vec3 push=carArt.seatShift(o.kind,d.seat,o.dent<0?nullptr:gDents.d[o.dent].d);
+    for(auto &j:sit.j) j=o.p+qrot(o.q,j+push);
+  }
+  const float u=d.ingress?sat((t-approach)/(finish-approach)) : sat((t-(two?0.f:.10f))/(two?.40f:.50f));
+  return Player::doorBlend(stand,duck,sit,d.ingress,u);
+}
+static bool currentDoorHead(const Vehicle& c,int seat,vec3& head,int& footNpc,bool& in,Skel *pose) {
+  if(!c.on || c.boardingUntil<=gTime) return false;
+  for(const auto& d:doorLedger.events) if(d.car==c.id && d.gen==c.gen && d.seat==seat && gTime>=d.at && gTime<d.end()) {
+    VehS o;o.p=c.p;o.q=c.q;o.kind=(int16_t)c.kind;o.gen=c.gen;o.steer=c.steer;o.lean=c.lean;o.dent=(int16_t)c.dent;
+    const Skel k=npcDoorPose(d,o,gTime);if(pose)*pose=k; head=k.j[J_HEAD];footNpc=d.footNpc;in=d.ingress;return true;
+  }
+  return false;
+}
+static void interruptDoor(Vehicle& c,int seat) {
+  for(auto &d:doorLedger.events) if(d.car==c.id && d.gen==c.gen && d.seat==seat && gTime>=d.at && gTime<d.end()) d.interrupted=gTime;
+}
+static void drawDoorTrips(MB& b,const Snap& s,const View& view) {
+  for(const DoorTrip& d:doorLedger.events) {
+    if(s.t<d.at || s.t>=d.end() || d.car<0 || d.car>=VEH_MAX) continue;
+    const auto& o=s.veh_[d.car]; if(o.kind!=d.kind || o.gen!=d.gen) continue;
+    const float D=len(o.p-view.eye); if(D>115) continue;
+    auto sk=npcDoorPose(d,o,s.t);
+    drawPerson(b,sk,d.who,lodFor(D));
+  }
+}
 // ---- police and gangsters: how they act (what they are is in 53_police.inc) ----
 static float pilotRisk(int slot, vec3 &p, vec3 &v) {
   if (slot > NPC_ALL) return -1;
@@ -57939,8 +59463,41 @@ void Police::say(Actor &n, const char *s, float t) {
 void Police::hit(int k, vec3 at, vec3 dv, float dmg) {
   Actor &n = a[k];
   if (!n.on) return;
+  const bool needsRig=n.rag<0 && (n.hp-dmg<=0 || len(dv)>(n.role==AR_SWAT?6.f:3.4f));
+  if(needsRig){
+    // Solve the same instant and rig the renderer used, before changing aim, outfit, pose or ownership.
+    // Approximate the preceding animation sample only for velocities; never blend the actual start pose away.
+    static Snap frame;frame.t=gTime;write(frame,k);NpcS shown=frame.npc[NPC_N+k];
+    Skel current,prev;int skipCar=-1;bool inDoor=false;
+    if(gTime<n.doorUntil)for(const auto&d:doorLedger.events){
+      if(d.footNpc!=NPC_N+k || gTime<d.at || gTime>=d.end() || d.car<0 || d.car>=VEH_MAX)continue;
+      auto&c=cars.v[d.car];if(!c.on || c.gen!=d.gen)continue;
+      VehS o;o.p=c.p;o.q=c.q;o.kind=(int16_t)c.kind;o.gen=c.gen;o.steer=c.steer;o.lean=c.lean;o.dent=(int16_t)c.dent;
+      current=npcDoorPose(d,o,gTime);o.p-=c.v*DT;prev=npcDoorPose(d,o,std::max(d.at,gTime-DT));
+      skipCar=c.id;inDoor=true;
+      if(d.ingress){ // undo only the seat reserved by this actor, never the other occupant
+        if(d.seat<4)c.wornSeat[d.seat]=-2;c.clearedSeats|=uint16_t(1u<<d.seat);
+        if(!d.seat){c.driver=DR_NONE;c.in=VehCtl();c.in.hand=true;}
+        if(n.unit>=0 && u[n.unit].on && u[n.unit].car==c.id && u[n.unit].gen==c.gen)u[n.unit].crew=std::max(0,u[n.unit].crew-1);
+      }
+      interruptDoor(c,d.seat);n.doorUntil=-1;n.boardingBody=false;break;
+    }
+    if(!inDoor){
+      // A despawned or recycled vehicle can invalidate the ledger before the door clock expires.
+      // Keep that actor at their last world position rather than using the empty snapshot at the origin.
+      if(shown.id<0){shown.id=(int16_t)n.id;shown.p=n.p;shown.yaw=n.yaw;shown.phase=n.phase;shown.speed=n.sp;n.doorUntil=-1;n.boardingBody=false;}
+      current=npcSkel(shown,n.look,frame);
+      frame.t-=DT;shown.p-=n.v*DT;shown.phase-=n.sp*DT*TAU/strideOf(n.sp);
+      if(shown.pose==PK_PUNCH)shown.a=std::max(0.f,shown.a-DT);
+      prev=npcSkel(shown,n.look,frame);
+    }
+    n.rag=k;ragOf[k]=k;auto &g=rag[k];g.start(current,{}, {},skipCar);
+    for(int j=0;j<J_N;++j){vec3 step=current.j[j]-prev.j[j];float L=len(step);g.q[j]=current.j[j]-step*std::min(1.f,.11f/std::max(L,.00001f));}
+  }
   n.struck = gTime;
+  const float hpBefore = n.hp;
   n.hp -= dmg;
+  fx.bloodHit(at,dv,std::min(hpBefore,hpBefore-n.hp));
   n.react = 1;
   n.hold = 0;
   n.duck = 0;
@@ -57952,19 +59509,6 @@ void Police::hit(int k, vec3 at, vec3 dv, float dmg) {
     n.out = true;
     if (n.unit >= 0) u[n.unit].t = 0;
     n.unit = -1;
-  }
-  if (n.rag < 0 && (n.out || len(dv) > (n.role == AR_SWAT ? 6.f : 3.4f))) {
-    for (int i = 0; i < RAG_ALL - RAG_N; i++)
-      if (ragOf[i] < 0) {
-        n.rag = i;
-        ragOf[i] = k;
-        rag[i].start(walkSkel(n.p, n.yaw, n.phase, n.sp, 0, 0, false, n.look, n.id), n.v);
-        break;
-      }
-    if (n.rag < 0) {
-      n.stun = 1.2f;
-      if (n.out) n.downT = .01f;
-    }
   }
   if (n.rag >= 0) {
     Ragdoll &g = rag[n.rag];
@@ -58086,9 +59630,8 @@ void Police::shoot(int k) {
   vec3 e = norm(to - o), sd{-e.z, 0, e.x};
   if (!r.chance(ok)) to += sd * (r.r(.5f, 1.3f) * (r.chance(.5f) ? 1 : -1)) + vec3{0, r.r(-.1f, .7f), 0};
   e = norm(to - o);
-  noiseAt(smg ? SX_SMG : SX_SHOT, o, .75f, r.r(.9f, 1.02f));
+  audibleGunshot(o, NPC_N + k, n.role == AR_THUG ? DR_GANG : DR_COP, smg ? SX_SMG : SX_SHOT, .75f, r.r(.9f, 1.02f));
   fx.flash(o + e * .2f, e);
-  gEvents.push(EV_SHOT, o, 1, NPC_N + k, n.role == AR_THUG ? DR_GANG : DR_COP);
   float t = player.bullet(o, e, 70, (smg ? .13f : .22f) * (hero.mode == PM_CAR ? .5f : 1.f), n.role == AR_THUG ? DR_GANG : DR_COP, NPC_N + k);
   if (tyre && hero.veh >= 0)
     for (int w = 0; w < 4; w++)
@@ -58107,7 +59650,9 @@ void Police::brawl(int k, vec3 h, float d, float dt) {
     go(n, n.p + e * std::max(0.f, d - .8f), 2.4f, dt, false);
     if (t0 < at && n.swing >= at && d < reach + .45f && fabsf(hero.p.y - n.p.y) < 1.1f && !hero.dead && hero.mode != PM_CAR) {
       float hurt = bat ? .085f : n.blow == 2 ? .06f : .035f;
+      const float hpBefore=hero.hp;
       hero.hurt(hurt * (n.role == AR_THUG ? 1.f : .8f));
+      fx.bloodHit(hero.p+vec3{0,1.15f,0},e,hpBefore-hero.hp);
       hurtT = 0;
       player.shake = std::max(player.shake, .16f);
       snd.play(SX_PUNCH, .8f, 0, bat ? .8f : r.r(.95f, 1.1f));
@@ -58238,6 +59783,8 @@ void Police::stroll(Actor &n, float d, float dt) {
 void Police::act(int k, float dt) {
   Actor &n = a[k];
   auto &o = life.npc[NPC_N + k];
+  if(gTime<n.doorUntil && n.rag<0) return;
+  if(n.boardingBody && n.rag<0){drop(k);return;} // the renderer owns the seat from this tick on
   n.t += dt;
   n.react = std::max(0.f, n.react - dt * 1.5f);
   n.stun = std::max(0.f, n.stun - dt);
@@ -58248,9 +59795,11 @@ void Police::act(int k, float dt) {
   float d = len(h - n.p);
   if (n.rag >= 0) {
     Ragdoll &g = rag[n.rag];
-    g.step(dt);
-    n.p = g.p[0];
-    n.p.y = W.ground(n.p.x, n.p.z, n.p.y + .2f).y;
+    // Do not simulate every resting officer for an entire block. A second contact wakes the body.
+    if(!n.out || g.still<.8f || g.t<1.6f || g.over>=0 || g.wet)g.step(dt);
+    n.p = g.p[J_PELVIS];
+    // Position used by camera/LOD follows the falling body even over a ledge; it does not jump to the street below.
+    for(int j=0;j<J_SOL;++j)n.p.y=std::min(n.p.y,g.p[j].y);
     n.v = {0, 0, 0};
     n.sp = 0;
     if (n.out) {
@@ -58304,6 +59853,24 @@ void Police::act(int k, float dt) {
         n.aim = damp(n.aim, 0, 8, dt);
       }
     }
+    // Evaluate the available original cruiser before splitting into combat or search.
+    // Once contact is lost, only the last *reported* position/velocity may call the officer back.
+    if(!dodge && law && wantd && n.unit>=0 && !hero.dead && !hero.busted && n.job!=Actor::BOARD &&
+       n.job!=Actor::FLEE && !n.boardingBody) {
+      auto &unit=u[n.unit]; bool seen=n.sees || unseen<1.2f;
+      vec3 report=seen?h:last; float gap=len(flat(report-n.p));
+      const bool leaving=seen ? hero.riding() && hv>3.5f && gap>10.f :
+        leadKnown && known!=0 && len(flat(heroV))>3.5f && gap>16.f;
+      if(unit.on && unit.law && (unit.task==Squad::CHASE || (unit.task==Squad::BLOCK && gap>27)) && unit.car>=0 &&
+         unit.car<VEH_MAX && (leaving || (gap>32 && (seen || leadKnown)))) {
+        auto &home=cars.v[unit.car];
+        if(home.on && home.gen==unit.gen && !home.wrecked && !home.driverDisabled() && home.driver!=DR_PLAYER &&
+           home.up().y>.6f && home.health>.15f && len(flat(home.p-n.p))<60.f) {
+          n.job=Actor::BOARD; n.t=0; n.hold=0; n.post=home.p;
+          unit.remountGrace=std::max(unit.remountGrace,gTime+6.f);
+        }
+      }
+    }
     if (dodge) {
     } else if (n.job == Actor::FLEE) {
       const vec3 bad = n.hostile ? h : n.post;
@@ -58314,23 +59881,33 @@ void Police::act(int k, float dt) {
       }
     } else if (n.job == Actor::BOARD || (law && !wantd && n.unit >= 0 && (n.beat -= dt) <= 0)) {
       Squad &m = u[std::max(0, n.unit)];
-      const Vehicle *c = n.unit >= 0 && m.on && cars.v[m.car].on && cars.v[m.car].gen == m.gen ? &cars.v[m.car] : nullptr;
+      Vehicle *c = n.unit >= 0 && m.on && cars.v[m.car].on && cars.v[m.car].gen == m.gen ? &cars.v[m.car] : nullptr;
       n.aim = damp(n.aim, 0, 8, dt);
       n.crouch = damp(n.crouch, 0, 8, dt);
-      if (!c || c->wrecked || c->driver == DR_PLAYER) {
+      if (!c || c->wrecked || c->driverDisabled() || c->driver == DR_PLAYER) {
         n.unit = -1;
         n.job = law ? Actor::HUNT : Actor::BEAT;
       } else {
-        vec3 q = c->s().door;
-        if (k & 1) q.z = -q.z;
-        q = c->at(q);
+        int seat=n.homeSeat>=0?n.homeSeat:std::min(m.crew,3);
+        if(m.crew==0 && c->driver==DR_NONE && c->wornSeat[0]<0) seat=0;
+        if((seat==0 && c->wornSeat[0]>=0) || (seat>0 && c->wornSeat[seat]>=0))
+          for(int z=0;z<4;z++) if(c->wornSeat[z]<0) {seat=z;break;}
+        const vec3 q=doorFoot(*c,seat);
         float l = len(flat(q - n.p));
         go(n, q, wantd ? 5.8f : 1.9f, dt);
-        if (l < .7f) {
+        if (l < .68f && !doorLedger.busy(c->id,c->gen,seat,gTime)) {
+          n.doorUntil=startDoor(*c,seat,true,n.look,n.p,n.yaw);
+          doorLedger.events.back().footNpc=NPC_N+k;n.boardingBody=true;
+          if(!seat) {
+            c->driver=m.law?DR_COP:DR_GANG;
+            if(m.law && wantd) {
+              m.task=Squad::CHASE;c->mode=VM_SIM;c->engine=c->siren=true;
+              m.regroupUntil=n.doorUntil+1.6f;m.remountGrace=m.regroupUntil+4.f;m.pilot.reset();
+            }
+          }
           m.crew++;
           m.still = 0;
           snd.play(SX_DOOR, .3f);
-          drop(k);
           return;
         }
         if (n.t > 14 && (l > 60 || ::unseen(n.p, 30))) {
@@ -58353,6 +59930,14 @@ void Police::act(int k, float dt) {
         }
       } else
         stroll(n, d, dt);
+    } else if (law && unseen >= 1.2f) {
+      // A unit without contact checks the lead and nearby pavement, not the current hidden target.
+      n.hold = 0;
+      n.aim = damp(n.aim, 0, 8, dt);
+      n.crouch = damp(n.crouch, 0, 8, dt);
+      const float ring = 6.f + (k % 4) * 4.f;
+      const vec3 q = last + yawDir(floorf(unseen / 7) * .75f + k * 1.9f) * ring;
+      go(n, q, len(flat(n.p - q)) < 1.3f ? 0.f : 3.2f, dt);
     } else {
       const int st = law ? hero.stars() : 0;
       const bool deadly = n.gun() && (law ? st >= 3 || (armed > 0 && st >= 2) : true), moving = hero.riding() && hv > 5.5f;
@@ -58440,16 +60025,16 @@ void Police::bust() {
 
 // ---- what the law knows ----
 int Police::witness(vec3 p) {  // 0: nobody saw it, 1: passers-by, 2: the police
-  if (heli.on && !heli.down && len(heli.p - p) < 90) return 2;
+  if (heli.on && !heli.down && len(heli.p - p) < 90 && W.clear(heli.p, p + vec3{0, 1.2f, 0})) return 2;
   for (auto &n : a)
     if (n.on && !n.out && n.role != AR_THUG && len(n.p - p) < 55 && W.clear(eye(n), p + vec3{0, 1.2f, 0})) return 2;
   for (auto &c : cars.v)
-    if (c.on && c.kind == VK_POLICE && c.driver > 0 && len(c.p - p) < 70 && W.clear(c.p + vec3{0, 1.3f, 0}, p + vec3{0, 1.2f, 0})) return 2;
+    if (c.on && c.kind == VK_POLICE && c.driver == DR_COP && !c.driverDisabled() && len(c.p - p) < 70 && W.clear(c.p + vec3{0, 1.3f, 0}, p + vec3{0, 1.2f, 0})) return 2;
   return life.witness(p, 34) > 0;
 }
-void Police::crime(float stars, int least, vec3 p, bool certain) {
+void Police::crime(float stars, int least, vec3 p, bool certain, bool occupantSaw) {
   if (cap <= 0) return;
-  const int w = certain ? 2 : witness(p);
+  const int seen = witness(p), w = certain ? 2 : std::max(seen, occupantSaw ? 1 : 0);
   if (w == 0 || hero.dead || hero.busted) return;
   if (w == 1) {
     for (auto &q : calls) {
@@ -58460,19 +60045,30 @@ void Police::crime(float stars, int least, vec3 p, bool certain) {
     calls.push_back({r.r(2.5f, 5.f), stars * .75f, std::max(1, least - 1), p});
     return;
   }  // somebody runs to a phone
+  if (seen == 2 && len(p - hero.p) < 20 && W.clear(p + vec3{0, .4f, 0}, hero.p + vec3{0, 1.35f, 0}))
+    spotted();
+  else if (!leadKnown || hero.heat <= 0 || unseen >= 1.2f) {
+    last = p;
+    leadKnown = true;
+    unseen = std::max(1.25f, unseen);
+    evade = std::max(0.f, evade - .25f);
+  }
   raise(stars, least);
-  last = p;
-  spotted();
 }
 void Police::spotted() {
-  unseen = 0;
-  evade = std::max(0.f, evade - .35f);
+  unseen = evade = 0;
+  leadKnown = true;
+  gDash.search = false;
+  gDash.searchT = 0;
   last = hero.p;
   known = hero.riding() && hero.veh >= 0 ? cars.v[hero.veh].gen + 1 : 0;
 }
 void Police::clear() {
   hero.heat = shown = 0;
   evade = unseen = 0;
+  known = 0;
+  leadKnown = false;
+  gDash.searchT = 0;
   calls.clear();
   armed = fought = 0;
   gDash.search = false;
@@ -58511,13 +60107,13 @@ void Police::hear() {
         fought = 7;
         crime(car ? .55f : gun ? .6f : .4f, gun ? 3 : 2, e.p, true);
       }
-    } else if (e.type == EV_PED_HIT && me && e.who >= 0 && e.who < NPC_N) {
+    } else if (e.type == EV_PED_HIT && me && ((e.who >= 0 && e.who < NPC_N) || e.who==PED_CAST)) {
       const bool car = hero.riding();
       if (car ? e.mag > 2.5f && once(0, .5f) : once(0, .4f)) crime(car ? .5f : armed > 9.5f ? .8f : .35f, armed > 9.5f ? 2 : 1, e.p);
     } else if (e.type == EV_SHOT && me) {
       armed = 10;
       if (once(1, 1.5f)) crime(.3f, 2, e.p);
-      if (heli.on && !heli.down) {
+      if (heli.on && !heli.down && hero.weapon != WP_RPG) {
         vec3 d = heli.p - e.p;
         float t = dot(d, player.aimDir);
         if (t > 0 && len(d - player.aimDir * t) < 2.6f) {
@@ -58527,6 +60123,10 @@ void Police::hear() {
           crime(.2f, 4, e.p, true);
         }
       }
+    } else if (e.type == EV_VEH_ATTACK && me && c && c->on && c->gen == e.gen) {
+      const bool officer = c->driver == DR_COP;
+      const bool owner = c->driver > DR_PLAYER && !c->driverDisabled() && len(hero.p - c->p) < 28;
+      if ((e.mag != 1 || officer) && once(4, 1.3f)) crime(e.mag >= 2 ? .72f : .23f, officer ? 2 : e.mag >= 2 ? 2 : 1, e.p, officer, owner);
     } else if (e.type == EV_JACK && me) {
       crime(.9f, 1, e.p);
       if (c && c->kind == VK_POLICE) crime(.5f, 2, e.p, true);
@@ -58563,9 +60163,10 @@ void Police::watch(float dt) {
       calls.erase(calls.begin() + (long)i);
       float h0 = hero.heat;
       if (!hero.dead && !hero.busted) raise(q.stars, q.least);
-      if (h0 <= 0) {
+      if (h0 <= 0 && hero.heat > 0) {
         last = q.p;
-        unseen = len(q.p - hero.p) < 40 ? 0 : 1.3f;
+        leadKnown = true;
+        unseen = 1.25f;
         evade = 0;
       }
     } else
@@ -58576,11 +60177,7 @@ void Police::watch(float dt) {
     if (shown > 0) clear();
     return;
   }
-  if (shown <= 0) {
-    last = hero.p;
-    if (calls.empty() && unseen > 1.3f) unseen = 0;
-    evade = 0;
-  }
+  if (shown <= 0 && !leadKnown) spotted();  // missions may grant wanted stars directly
   if (st > was) {
     evade = 0;
     quick = 2 * st - 1;
@@ -58607,17 +60204,17 @@ void Police::watch(float dt) {
       heliT = std::min(heliT, 5.f);
   }
   shown = hero.heat;
-  // out of sight he is looked for in a circle that grows; when he has been gone long enough, or has another car, they give up
+  // Search around the last reliable sighting, not around the actual player.
   unseen += dt;
-  const bool odd = hero.riding() && hero.veh >= 0 && known != cars.v[hero.veh].gen + 1;
-  if (unseen < 2.2f) known = hero.riding() && hero.veh >= 0 ? cars.v[hero.veh].gen + 1 : 0;
-  const float R = std::min(230.f, 48 + 24.f * st + 1.5f * unseen);
+  const bool odd = known && hero.riding() && hero.veh >= 0 && known != cars.v[hero.veh].gen + 1;
+  const float R = std::min(205.f, 53 + 21.f * st + 1.2f * unseen);
   gDash.search = unseen > 1.2f;
   gDash.searchAt = last;
   gDash.searchR = R;
-  gDash.searchT = evade;
   if (gDash.search) {
-    evade += dt / (6 + 1.5f * st) * (len(flat(hero.p - last)) > R ? 1.7f : .8f) * (odd ? 1.8f : 1.f);
+    const float outside = smooth(R - 5, R + 14, len(flat(hero.p - last)));
+    evade += dt / (14 + 4.f * st) * lerp(.62f, 1.33f, outside) * (odd ? 1.12f : 1.f);
+    gDash.searchT = sat(evade);
     if (evade >= 1) {
       if (talkT <= 0) gDash.talk("DISPATCH", "We lost him. All units, resume patrol.");
       talkT = 6;
@@ -58650,6 +60247,7 @@ int Police::unit(int kind, vec3 p, float yaw, int crew, int task) {
   n.task = task;
   n.fire = r.r(1, 3);
   n.weapon = kind == VK_POLICE ? WP_PISTOL : WP_SMG;
+  for(int seat=1;seat<4;++seat) v.wornSeat[seat]=seat<crew?(int16_t)gWardrobe.put(CarArt::crewLook(v.gen+seat,DR_COP)):(int16_t)-2;
   u[i] = n;
   return i;
 }
@@ -58660,6 +60258,7 @@ int Police::gang(int kind, vec3 p, float yaw, int crew, int weapon) {
   u[i].weapon = weapon;
   Vehicle &c = cars.v[u[i].car];
   c.driver = DR_GANG;
+  for(int seat=0;seat<std::min(crew,4);seat++) c.wornSeat[seat]=gWardrobe.put(thugLook(r,i));
   c.siren = false;
   c.col = cars.paintFor(kind);
   return u[i].car;
@@ -58678,6 +60277,7 @@ void Police::enlist(int car, int crew) {
       n.fire = 9;
       q = n;
       cars.v[car].driver = DR_GANG;
+      for(int seat=0;seat<4;seat++) cars.v[car].wornSeat[seat]=seat<crew?(int16_t)gWardrobe.put(bootLook(r)):(int16_t)-2;
       return;
     }
 }
@@ -58687,7 +60287,8 @@ void Police::callOff() {
       q.on = false;
       Vehicle &c = cars.v[q.car];
       if (c.on && c.gen == q.gen && c.driver == DR_GANG) {
-        c.driver = DR_NONE;
+        if(!c.driverDisabled()) {q.on=true;q.retire=true;getOut(int(&q-u));q.on=q.wantOff;}
+        if(!c.driverDisabled() && !q.wantOff) c.driver=DR_NONE;
         c.in = VehCtl();
         c.in.brk = 1;
       }
@@ -58723,8 +60324,7 @@ int Police::room() {
 // A place on the road between r0 and r1 metres from the player that he cannot see. side: 1 on the way he is going, -1 behind him and heading the same way, 0
 // anywhere.
 bool Police::spot(float r0, float r1, int side, vec3 &p, float &yaw) {
-  const vec3 o = hero.heat > 0 && unseen > 1.2f ? hero.p + slower(last - hero.p, std::max(20.f, 100 - 14.f * hero.stars()))
-                                                : hero.p;  // reinforcements are sent more or less to where he was seen, the fewer stars the more
+  const vec3 o = hero.heat > 0 && unseen > 1.2f ? last : hero.p;
   static std::vector<int> ln;
   gMap.around(o, r1, ln);
   if (ln.empty()) return false;
@@ -58776,12 +60376,13 @@ bool Police::adopt() {  // a cruiser on its rounds joins in
 void Police::getOut(int i) {
   Squad &m = u[i];
   Vehicle &c = cars.v[m.car];
+  if(len(c.v)>1.65f && !c.wrecked) {m.wantOff=true;c.in=VehCtl();c.in.brk=1;return;}
+  m.wantOff=false;
   int left = 0;
+  const int first=c.driverDisabled()?1:0;
   for (int k = 0; k < m.crew; k++) {
-    vec3 q = c.s().door;
-    if (k & 1) q.z = -q.z;
-    if (k > 1) q.x = -c.s().half.x - .7f, q.z = k == 2 ? -.4f : .4f;
-    q = c.at(q);
+    const int seat=std::min(first+k,3); const vec3 q=doorFoot(c,seat);
+    if(c.wornSeat[seat]==-2 || !canWalkOutOfSeat(c,seat)) continue;
     int n = person(m.law ? c.kind == VK_POLICE ? AR_COP : AR_SWAT : AR_THUG, q, c.yaw() + (k & 1 ? PI / 2 : -PI / 2), m.weapon, i);
     if (n < 0) {
       left++;
@@ -58792,6 +60393,10 @@ void Police::getOut(int i) {
     if (!m.law) {
       dress(n, m.boots ? bootLook(r) : thugLook(r, i));
     }
+    if(c.wornSeat[seat]>=0 || (seat<2 && m.law && c.kind==VK_POLICE)) dress(n,seatWho(c,seat));
+    a[n].homeSeat=seat;
+    a[n].doorUntil=startDoor(c,seat,false,a[n].look,q,a[n].yaw);
+    doorLedger.events.back().footNpc=NPC_N+n;
     if (m.task == Squad::CROOK) a[n].hostile = false, a[n].job = Actor::FLEE, a[n].post = c.p, a[n].unit = -1;
     if (m.task == Squad::ANSWER) {
       a[n].hostile = false;
@@ -58806,7 +60411,7 @@ void Police::getOut(int i) {
     c.driver = DR_NONE;
     c.in = VehCtl();
     c.in.hand = true;
-    c.door = .8f;
+    c.door=0;
     noiseAt(SX_DOOR, c.p, .6f);
   }
 }
@@ -58820,6 +60425,10 @@ void Police::drive(int i, float dt) {
     if (c.on && c.gen == m.gen) c.siren = false;
     return;
   }
+  if(m.wantOff && m.law && !m.retire && m.task==Squad::CHASE && !c.driverDisabled() && c.up().y>.65f && c.health>.24f &&
+     hero.riding() && hero.veh>=0 && len(flat(hero.v))>3.0f && unseen<1.3f) m.wantOff=false;
+  if(m.wantOff && !c.driverDisabled()){getOut(i);if(m.retire && !m.wantOff)m.on=false;return;}
+  if(gTime<c.boardingUntil && !c.driverDisabled()){c.in=VehCtl();c.in.hand=true;return;}
   m.t += dt;
   const float d = len(c.p - hero.p), v = len(c.v), hv = len(hero.v);
   const bool car = hero.riding() && hero.veh >= 0;
@@ -58838,6 +60447,19 @@ void Police::drive(int i, float dt) {
       if (n.on && n.unit == i) n.unit = -1;
     cars.remove(m.car);
     m.on = false;
+    return;
+  }
+  if (c.driverDisabled() && !dead) {
+    // The disabled driver does not respawn; the rest of the squad can still get out.
+    if (m.crew > 0 && v < .85f) {
+      const int driver = c.driver;
+      if (--m.crew > 0) getOut(i);
+      c.driver = driver;
+      c.passengersOut = true;
+      for (auto &n : a)
+        if (n.on && n.unit == i) n.unit = -1;
+      m.crew = 0;
+    }
     return;
   }
   if (dead) {
@@ -58867,6 +60489,11 @@ void Police::drive(int i, float dt) {
     m.still = 0;
     m.pilot.reset();
     if (m.task == Squad::BLOCK) m.task = Squad::CHASE;
+  }
+  if (m.law && gTime<m.regroupUntil && c.driver==DR_COP) {
+    // Let a nearby returning partner actually reach a door. Never wait for a distant or fallen actor.
+    for(const auto &n:a) if(n.on && !n.out && n.rag<0 && !n.boardingBody && n.unit==i && n.job==Actor::BOARD &&
+      len(flat(n.p-c.p))<12.f){c.in=VehCtl();c.in.hand=true;return;}
   }
   if (m.task == Squad::BLOCK) return;
   if (c.mode == VM_PARKED) c.mode = VM_SIM;
@@ -59007,7 +60634,25 @@ void Police::drive(int i, float dt) {
     top = 17;
   } else
     m.toT = 0;
-  const bool slow = !car || hv < 2.6f;
+  if(!car || !hot || hv>=1.8f || d>22.f) m.stoppedFor=0;
+  else m.stoppedFor+=dt;
+  m.curbBeat=std::max(0.f,m.curbBeat-dt);
+  const bool keepWheels=m.law && car && !hero.dead && !hero.busted &&
+    (hv>1.8f || m.stoppedFor<4.2f || m.rank>0 || gTime<m.remountGrace);
+  const bool slow=!car || (hv<2.6f && !keepWheels);
+  if (hot && !car && m.law && m.task==Squad::CHASE && !hero.dead && !hero.busted && hero.mode==PM_FOOT && st>=2 &&
+      m.rank==0 && gTime>=m.nextCurbBeat && m.curbBeat<=0 && d>8.f && d<29.f && c.up().y>.85f &&
+      fabsf(c.p.y-hero.p.y)<1.9f && (i+tick)%18==0) {
+    // Occasional, short arcade beat only on an accessible piece of street; normal collisions own the outcome.
+    m.nextCurbBeat=gTime+8.f+3.f*StreetGunSound::trait(c.gen,0xa84u);
+    const int lane=gMap.nearest(hero.p,nullptr,{},true,5.6f);
+    if(lane>=0 && r.chance(st>=3?.39f:.24f) && W.clear(c.p+vec3{0,.9f,0},hero.p+vec3{0,.9f,0}))
+      m.curbBeat=1.3f;
+  }
+  if(hot && !car && m.curbBeat>0 && m.law && st>=2 && hero.mode==PM_FOOT && !hero.busted && !hero.dead) {
+    m.pilot.prey=-2;m.pilot.way=Pilot::RAM;m.pilot.warp=false;
+    c.in=m.pilot.drive(c,goal,gv,std::min(top,9.0f),true,dt);m.still=0;return;
+  }
   if (hot && !slow) {  // on wheels: the closest stays on him, the others come alongside or get in front
     m.pilot.prey = hero.veh;
     m.pilot.side = i & 1 ? 1.f : -1.f;
@@ -59020,6 +60665,14 @@ void Police::drive(int i, float dt) {
                   : m.rank == 2 && st > 4 ? Pilot::AHEAD
                   : g < 4.5f              ? Pilot::RAM
                                           : Pilot::BEHIND;
+    if(m.law) {
+      // Assign readable, sustained chase roles. Supporting units can take the road ahead at normal heat, too.
+      const float phase=fmodf(m.t+StreetGunSound::trait(c.gen,0x337u)*3.f,8.f);
+      if(hv<1.8f) m.pilot.way=m.rank==0?Pilot::BEHIND:Pilot::AHEAD;
+      else if(m.rank==0) m.pilot.way=phase<(st>=3?4.7f:3.1f)?Pilot::RAM:Pilot::BEHIND;
+      else if(m.rank==1) m.pilot.way=phase<4.8f?Pilot::AHEAD:Pilot::BESIDE;
+      else m.pilot.way=((m.rank&1)==0 && phase<5.2f)?Pilot::AHEAD:Pilot::BESIDE;
+    }
     m.still = 0;
     // whoever sits beside the driver shoots from the window
     if (m.crew > 1 && m.weapon >= WP_PISTOL && st >= 3 && d < 24 && (m.fire -= dt) <= 0 && shooters < st - 1 && !hero.dead && hero.mode != PM_RAGDOLL) {
@@ -59032,8 +60685,7 @@ void Police::drive(int i, float dt) {
       if (lineFree(o, to, -1)) {
         vec3 e = norm(to - o + r.dir() * .85f);
         fx.flash(o + e * .3f, e);
-        noiseAt(m.weapon == WP_SMG ? SX_SMG : SX_SHOT, o, .7f, r.r(.9f, 1));
-        gEvents.push(EV_SHOT, o, 1, m.car, m.law ? DR_COP : DR_GANG);
+        audibleGunshot(o, m.car, m.law ? DR_COP : DR_GANG, m.weapon == WP_SMG ? SX_SMG : SX_SHOT, .7f, r.r(.9f, 1));
         float t = player.bullet(o, e, 60, m.weapon == WP_SMG ? .055f : .10f, m.law ? DR_COP : DR_GANG, -1);
         if (tyre && car)
           for (int w = 0; w < 4; w++)
@@ -59232,10 +60884,11 @@ void Police::dispatch(float dt) {
   heliT -= dt;
   if ((beatT -= dt) <= 0) {
     beatT = 1.2f;
+    const vec3 around = st > 0 && unseen > 1.2f ? last : hero.p;
     int n = 0;
-    for (auto &q : a) n += q.on && !q.out && q.role != AR_THUG && q.unit < 0 && len(q.p - hero.p) < 110;
+    for (auto &q : a) n += q.on && !q.out && q.role != AR_THUG && q.unit < 0 && len(q.p - around) < 110;
     if (n < (st < 2 ? 2 : 0) && !hero.busted) {
-      vec3 c = hero.p + turned({1, 0, 0}, r.r(-PI, PI)) * r.r(45, 85);
+      vec3 c = around + turned({1, 0, 0}, r.r(-PI, PI)) * r.r(45, 85);
       if (const Block *b = gMap.blockAt(c.x, c.z)) {
         vec3 q{r.chance(.5f) ? b->x0 + 2.4f : b->x1 - 2.4f, CURB, clampf(c.z, b->z0 + 4, b->z1 - 4)};
         if (r.chance(.6f)) q = {clampf(c.x, b->x0 + 4, b->x1 - 4), CURB, r.chance(.5f) ? b->z0 + 2.4f : b->z1 - 2.4f};
@@ -59261,8 +60914,8 @@ void Police::dispatch(float dt) {
     life.calls.clear();
     if (st == 0 && !hero.busted && gTime - q.t < 30)
       answer(q.p);
-    else if (st > 0 && unseen > 1.2f && len(q.p - hero.p) < 40)
-      last = q.p, evade = std::max(0.f, evade - .25f);
+    else if (st > 0 && unseen > 1.2f && gTime - q.t < 14 && len(flat(q.p - last)) < gDash.searchR)
+      last = q.p, evade = std::max(0.f, evade - .18f);
   }  // while he is being looked for a call tells them where he was
   if (hero.busted || hero.dead) return;
   if ((rankT -= dt) <= 0) {
@@ -59306,7 +60959,7 @@ void Police::dispatch(float dt) {
       }
     }
   }
-  if (st >= 3 && blockT <= 0 && hero.riding() && len(hero.v) > 9) {
+  if (st >= 3 && unseen < 1.2f && blockT <= 0 && hero.riding() && len(hero.v) > 9) {
     blockT = .8f;
     for (float left : {std::min(170.f, 95 + len(hero.v) * 2.2f), 268.f, 330.f})
       if (blockT < 1) barricade(left);
@@ -59315,13 +60968,14 @@ void Police::dispatch(float dt) {
     heli = Chopper();
     heli.on = true;
     vec3 e = turned({1, 0, 0}, r.r(-PI, PI)) * 190.f;
-    heli.p = hero.p + e;
+    const vec3 contact = unseen < 1.2f ? hero.p : last;
+    heli.p = contact + e;
     float s;
     int w = streets.nearest(heli.p, s);
     if (w >= 0) heli.p = streets.at(2 * w, s);
-    heli.p.y = hero.p.y + 60;
-    heli.beam = heli.via = hero.p;
-    gDash.talk("AIR 4", "Air Four on station. We have eyes on him.");
+    heli.p.y = contact.y + 60;
+    heli.beam = heli.via = contact;
+    gDash.talk("AIR 4", "Air Four on station. Checking the area.");
   }
 }
 
@@ -59410,7 +61064,7 @@ void Police::fly(float dt) {
   rl = damp(rl, clampf(dot(c.v, rt) * .010f + dot(ac, rt) * .03f, -.35f, .35f), 4, dt);
   c.q = qmul(qaxis({0, 1, 0}, -c.yaw), qmul(qaxis({0, 0, 1}, -pt), qaxis({1, 0, 0}, rl)));
   vec3 aim = unseen < 1.2f ? hero.p + hero.v * .25f : last + vec3{cosf(c.t * .9f), 0, sinf(c.t * 1.3f)} * std::min(30.f, gDash.searchR * .4f);
-  aim.y = hero.p.y;
+  aim.y = who.y;
   vec3 m = aim - c.beam;
   c.beam += slower(m * (3.5f * dt), (hero.stars() > 4 ? 26 : 21) * dt);
   if (hero.stars() >= 5 && D < 75 && unseen < 1 && !hero.dead && !hero.busted && hero.mode != PM_RAGDOLL && (c.fire -= dt) <= 0) {
@@ -59419,7 +61073,7 @@ void Police::fly(float dt) {
     if (W.clear(o, to2)) {
       vec3 k = norm(to2 - o);
       fx.flash(o + k * .4f, k);
-      noiseAt(SX_SHOT, c.p, 1, .8f);
+      audibleGunshot(o, StreetGunSound::AIR, DR_COP, SX_SHOT, 1, .8f);
       player.bullet(o, k, 100, .2f, DR_COP, -1);
     }
   }
@@ -59526,11 +61180,11 @@ void Police::step(float dt) {
 }
 
 // ---- pictures ----
-void Police::write(Snap &s) const {
-  for (int k = 0; k < LAW_N; k++) {
+void Police::write(Snap &s, int only) const {
+  for (int k = only>=0?only:0, end=only>=0?only+1:LAW_N; k < end; k++) {
     const Actor &n = a[k];
     NpcS o;
-    if (n.on) {
+    if (n.on && (gTime>=n.doorUntil || n.rag>=0)) {
       o.id = (int16_t)n.id;
       o.p = n.p;
       o.yaw = n.yaw;
@@ -59566,6 +61220,7 @@ void Police::write(Snap &s) const {
     }
     s.npc[NPC_N + k] = o;
   }
+  if(only>=0) return;
   for (auto &c : cars.v)
     if (c.on && holes[c.id] && holesGen[c.id] == c.gen && !c.wrecked && c.up().y > .8f) {
       VehS &o = s.veh_[c.id];
@@ -60459,8 +62114,9 @@ struct Recorder {
     t.head = store(src, HEAD, src + TAIL, sizeof(Snap) - TAIL);
     uint32_t *row = &tab[count % CAP * SLOTS];
     slots([&](int k, size_t at, size_t size, int i) {
+      const bool idleRag=k>=NPC_ALL+BIRD_N+VEH_MAX+DEB_N && k<NPC_ALL+BIRD_N+VEH_MAX+DEB_N+RAG_ALL && s.rag[i].npc<0 && held.rag[i].npc<0;
       bool far = away(s, k, i),
-           keep = count && pos - born[k] < BYTES / 4 && (!memcmp(src + at, old + at, size) || (far && count % FAR && !other(s, held, k, i)));
+           keep = count && pos - born[k] < BYTES / 4 && (idleRag || !memcmp(src + at, old + at, size) || (far && count % FAR && !other(s, held, k, i)));
       if (!keep) {
         size_t p0 = pos;
         last[k] = store(src + at, size);
@@ -61822,18 +63478,19 @@ struct ModeCam {
     return std::max(t, .2f);
   }
   View update(const Snap &s, float dt) {
-    const VehS *vs = (s.mode == PM_CAR || s.mode == PM_BIKE) && s.veh >= 0 && s.veh_[s.veh].kind >= 0 ? &s.veh_[s.veh] : nullptr;
+    const VehS *vs = (s.mode == PM_CAR || s.mode == PM_BIKE || s.mode == PM_PASSENGER) && s.veh >= 0 && s.veh_[s.veh].kind >= 0 ? &s.veh_[s.veh] : nullptr;
     const bool ended = hero.dead || hero.busted;
     clock += dt;
     freeT -= dt;
     over = ended ? over + dt : 0;
     const float sp = len(flat(s.vel)), big = vs ? VEH[vs->kind].half.x : 0, tall = vs ? VEH[vs->kind].half.y : 0;
     const bool bike = vs && VEH[vs->kind].cls != VC_CAR;
-    vec3 o = vs                     ? vs->p + vec3{0, VEH[vs->kind].cy + tall * .55f + (bike ? .55f : .25f), 0}
+    vec3 o = vs && s.cabBoarding ? lerp(s.sk.j[J_PELVIS],vs->p+qrot(vs->q,vec3{-.82f,.91f,.65f}),.65f)
+             : vs                     ? vs->p + vec3{0, VEH[vs->kind].cy + tall * .55f + (bike ? .55f : .25f), 0}
              : s.mode == PM_RAGDOLL ? lerp(s.sk.j[J_PELVIS] + vec3{0, .55f, 0}, s.sk.j[J_HEAD] + vec3{0, .1f, 0}, .5f)
              : s.mode == PM_SWIM    ? s.pos + vec3{0, 1.75f, 0}
                                     : s.pos + vec3{0, 1.52f, 0};
-    const int kind = (vs ? 1 + mode : s.mode == PM_ENTER ? 0 : 10 + mode) + (ended ? 100 : 0);
+    const int kind = (vs && s.cabBoarding ? 20 : vs ? 1 + mode : s.mode == PM_ENTER ? 0 : 10 + mode) + (ended ? 100 : 0);
     const float gap = gTime - seen;
     seen = gTime;
     if (!init || len(o - piv) > 8 + sp * dt * 2) {
@@ -61956,6 +63613,12 @@ struct ModeCam {
       v.sat = lerp(1.04f, .12f, smooth(.1f, 1.6f, over));
       hood = false;
     }
+    if (vs && s.cabBoarding && !ended) {
+      // Frame the curbside door and the actor, even if the previous driving camera was on the bonnet.
+      vec3 toward=qrot(vs->q,vec3{.48f,0,-.88f});
+      vy=atan2f(toward.z,toward.x);pitch=damp(pitch,.20f,9,dt);
+      hood=false;D=4.0f+.15f*std::min(5.f,len(s.pos-o));wantSide=0;wantFov=.96f;
+    }
     fov = damp(fov, wantFov, 4, dt);
     side = damp(side, wantSide, 6, dt);
     roll = damp(roll, wantRoll, 5, dt);
@@ -62020,13 +63683,13 @@ struct ModeCam {
         R = std::min(R, parked(p0, d, D, s.mode == PM_ENTER ? player.target : -1));
       else {  // looks over a parapet or whatever drives behind him, or keeps in front of it when it is as tall as a bus. The second, lower line keeps the whole
               // car in sight above a bonnet
-        auto open = [&](float p) {
+        auto open = [&](float p, float knownRoom = -1.f) {
           vec3 q = away(p);
           float t = ChaseCam::traffic(p0, q, D, .5f, s.veh);
           if (t > .8f) t = std::min(t, ChaseCam::traffic(p0 - vec3{0, .5f, 0}, q, D, .5f, s.veh));
-          return std::min(room(p0, q, D), t);
+          return std::min(knownRoom < 0 ? room(p0, q, D) : knownRoom, t);
         };
-        float want = 0, r0 = open(pitch);
+        float want = 0, r0 = open(pitch, R);
         const bool sunk = ChaseCam::traffic(p0, d, D, .1f, s.veh) < .25f;
         tightT = r0 < D * .75f ? tightT + dt : 0;
         if (sunk)
@@ -62040,8 +63703,13 @@ struct ModeCam {
           }
         }
         climb = damp(climb, want, want > climb ? 6.f : 1.5f, dt);
-        if (climb > .01f) d = away(pitch + climb);
-        const float free_ = room(p0, d, D), seen_ = open(pitch + climb);
+        // Do not cast the identical five wall feelers and vehicle probes several
+        // times per frame on an unobstructed road. Still probe every changed
+        // pitch, including the small hysteresis band near the normal angle.
+        const bool lifted = climb > .01f;
+        if (lifted) d = away(pitch + climb);
+        const float free_ = lifted ? room(p0, d, D) : R;
+        const float seen_ = climb == 0 ? r0 : open(pitch + climb, lifted ? free_ : -1.f);
         if (seen_ < free_ * .55f)
           through = true;
         else if (seen_ > free_ * .8f)
@@ -63081,6 +64749,16 @@ inline void Traffic::init() {
   for (auto &o : spot)
     if (o.kind >= 0) o.col = cars.paintFor(o.kind);
   cars.r = keep;
+  for (const ParkedArt &a : W.parking) {
+    if (!inPlayableCity(a.p, 3.f)) continue;
+    Spot o;
+    o.p = a.p;
+    o.yaw = a.yaw;
+    o.kind = (int8_t)(a.model == PK_TRUCK ? VK_TRUCK : a.model == PK_VAN ? VK_VAN : VK_SEDAN);
+    o.col = rgb(a.tint);
+    o.authored = true;
+    spot.push_back(o);
+  }
   spotBin.assign(64 * 64, {});
   for (int i = 0; i < (int)spot.size(); i++)
     if (spot[i].kind >= 0) spotBin[((int)floorf(spot[i].p.x / 40) & 63) * 64 + ((int)floorf(spot[i].p.z / 40) & 63)].push_back(i);
@@ -63160,8 +64838,8 @@ inline bool Traffic::seen(vec3 p, float reach) {
   return W.clear(eye, q);
 }
 // Puts a new driver on a lane. open: even where the player can see it, for filling the streets at the start.
-inline bool Traffic::put(int id, float s, bool open) {
-  const int kind = kindFor(id);
+inline bool Traffic::put(int id, float s, bool open, int requested) {
+  const int kind = requested >= 0 ? requested : kindFor(id);
   const VehSpec &sp = VEH[kind];
   const Lane &l = gMap.lane[id];
   const float back = sp.axF + sp.half.x;
@@ -63185,6 +64863,8 @@ inline bool Traffic::put(int id, float s, bool open) {
     if (hits(o.p, VEH[o.kind].half.x, VEH[o.kind].half.z)) return false;
   }
   if (slot_ < 0) return false;
+  // Ambient traffic leaves one record free for an actual call to the taxi dispatcher.
+  if (requested < 0 && std::none_of(ag.begin()+slot_+1,ag.end(),[](const Agent& a){return !a.on;})) return false;
   for (auto &c : cars.v)
     if (c.on && c.mode != VM_RAIL && hits(c.p, c.s().half.x, c.s().half.z)) return false;
   if (!open && D < SIGHT && seen(p, SIGHT)) return false;
@@ -63216,7 +64896,7 @@ inline bool Traffic::put(int id, float s, bool open) {
   a.s0 = lerp(2.7f, 1.4f, a.rude);
   a.A = lerp(1.9f, 2.9f, a.rude);
   a.off = r.r(.75f, 1.9f);
-  a.vacant = kind == VK_CAB && r.chance(gEnv.hour > 16 && gEnv.hour < 19 ? .15f : .45f);
+  a.vacant = kind == VK_CAB && (requested == VK_CAB || r.chance(gEnv.hour > 16 && gEnv.hour < 19 ? .15f : .45f));
   if (kind == VK_BUS || kind == VK_TRUCK) a.A = 1.15f, a.pace *= .84f, a.s0 += .5f;
   if (kind == VK_BMX) a.pace = r.r(6.5f, 8.2f) / l.spd, a.A = 1.4f, a.head = .5f, a.s0 = 1;
   if (kind == VK_SCOOTER) a.pace = std::min(a.pace, 11 / l.spd);
@@ -63266,7 +64946,7 @@ inline void Traffic::sweep(vec3 p, float R) {
 // The player has been moved: start again around the new place, with queues at the lights as if it had always been there.
 inline void Traffic::reset(vec3 c) {
   for (auto &a : ag)
-    if (a.on) {
+    if (a.on && a.gen != cabAfterSkip) {
       if (a.car >= 0 && a.car == hero.veh)
         slot[a.car] = 0, a.on = false;
       else
@@ -63275,8 +64955,11 @@ inline void Traffic::reset(vec3 c) {
   for (auto &o : spot)
     if (o.car >= 0) {
       Vehicle &v = cars.v[o.car];
-      if (v.on && slot[o.car] && o.car != hero.veh) cars.remove(o.car);
-      slot[o.car] = 0;
+      if (v.on && v.gen == slot[o.car] && o.car != hero.veh && o.car != player.target)
+        cars.remove(o.car);
+      else if (v.on && (o.car == hero.veh || o.car == player.target))
+        continue;
+      if (slot[o.car] >= PARKED) slot[o.car] = 0;
       o.car = -1;
     }
   mid = spotMid = {1e6f, 0, 0};
@@ -63296,6 +64979,7 @@ inline void Traffic::reset(vec3 c) {
     obstacles();
     for (int i = 0; i < AG; i++)
       if (ag[i].on) {
+        if (ag[i].gen == cabAfterSkip) continue;  // already at the curb when the surrounding neighborhood is warmed
         think(i);
         move(i, dt);
         if ((k + i) % 3 == 0) ponder(i, .3f);
@@ -63354,7 +65038,7 @@ inline void Traffic::refill(vec3 c) {
     }
   }
   Agent &a = ag[tick % AG];
-  if (!a.on || a.st != T_DRIVE) return;
+  if (!a.on || a.st != T_DRIVE || a.gen == cabGen) return;
   const float d = len(flat(a.p - c));
   const bool clean = a.car < 0 || (!cars.v[a.car].mission && !cars.v[a.car].stolen);
   if (!clean) return;
@@ -63432,7 +65116,7 @@ inline void Traffic::obstacles() {
       ob.push_back({n.p, f, f * n.speed, .3f, .3f, 2000 + i, -1});
     }
   }
-  if (!hero.riding() && hero.mode != PM_SWIM) ob.push_back({hero.p, yawDir(hero.yaw), hero.v, .32f, .32f, 3000, -1});
+  if (!hero.riding() && hero.mode != PM_SWIM && hero.mode != PM_PASSENGER) ob.push_back({hero.p, yawDir(hero.yaw), hero.v, .32f, .32f, 3000, -1});
   std::fill(cell.begin(), cell.end(), -1);
   for (int i = 0; i < (int)ob.size(); i++) {
     int k = ((int)floorf(ob[i].p.x / 20) & 31) * 32 + ((int)floorf(ob[i].p.z / 20) & 31);
@@ -63446,6 +65130,7 @@ inline void Traffic::step(float dt, vec3 c) {
   clock_ = gTime;
   actT -= dt;
   if (len(flat(c - last)) > 60) reset(c);
+  cabAfterSkip = 0;
   last = c;
   hear(c);
   for (int i = 0; i < AG; i++) {
@@ -63474,6 +65159,11 @@ inline void Traffic::step(float dt, vec3 c) {
   for (int i = 0; i < AG; i++) {
     Agent &a = ag[i];
     if (!a.on) continue;
+    if(a.car>=0 && gTime<cars.v[a.car].boardingUntil && !cars.v[a.car].driverDisabled()) {a.v=a.want=a.acc=0;continue;}
+    if (a.st==T_DRIVE && a.car>=0 && dartSoon(a,cars.v[a.car])) {
+      // Change controller, not pose/velocity. The normal chassis solver owns any contact.
+      a.st=T_BACK; a.tm=0; a.dart=0; a.darting=true; cars.v[a.car].mode=VM_SIM;
+    }
     if (a.st != T_DRIVE) {
       crashed(i, dt);
       continue;
@@ -63503,15 +65193,19 @@ inline void Traffic::step(float dt, vec3 c) {
 inline void Traffic::promote(vec3 c) {
   int other = 0;
   for (auto &v : cars.v) other += v.on && !slot[v.id];
-  const int room = std::max(0, VEH_MAX - KEEP - other), most = std::max(0, room - std::min(kerb, room / 3));
+  const int room = std::max(0, VEH_MAX - KEEP - other);
+  const int most = std::max(0, room - std::min(room, std::max(parkClose, std::min(kerb, room / 3))));
   const vec3 q = c + flat(hero.v) * .7f;
   static std::vector<std::pair<float, int>> o;
   o.clear();
   for (int i = 0; i < AG; i++) {
     Agent &a = ag[i];
     if (!a.on) continue;
+    if(a.car<0)for(int w:a.keptSeat) if(w>=0) wearSeatedLook(w);
     float d = len(a.p - q);
     if (a.car >= 0) d = a.st != T_DRIVE || cars.v[a.car].health < .97f || cars.v[a.car].dent >= 0 ? d * .4f : d * .85f;
+    if(a.car>=0 && gTime<cars.v[a.car].boardingUntil) d=-4;
+    if (a.gen == cabGen && d < 145) d = -1;  // keep the visible marked cab and its occupant together
     if (d < 150)
       o.push_back({d, i});
     else if (a.car >= 0)
@@ -63527,6 +65221,7 @@ inline void Traffic::promote(vec3 c) {
     }
     if (a.car < 0) continue;
     Vehicle &v = cars.v[a.car];
+    if(gTime<v.boardingUntil){left--;continue;}
     if (a.st != T_DRIVE || v.health < .97f || v.dent >= 0 || v.broken || v.driver < 0) {
       if (e.first > 90 && !seen(a.p))
         drop(a);
@@ -63534,6 +65229,7 @@ inline void Traffic::promote(vec3 c) {
         left--;
       continue;
     }
+    for(int q=0;q<4;q++) a.keptSeat[q]=v.wornSeat[q]; a.keptClear=v.clearedSeats;
     slot[a.car] = 0;
     cars.remove(a.car);
     a.car = -1;
@@ -63554,6 +65250,7 @@ inline void Traffic::promote(vec3 c) {
     if (i < 0) break;
     Vehicle &v = cars.v[i];
     v.gen = a.gen;
+    for(int q=0;q<4;q++)v.wornSeat[q]=a.keptSeat[q]; v.clearedSeats=a.keptClear;
     v.driver = a.drv;
     v.engine = VEH[a.kind].cls != VC_BICYCLE;
     a.car = i;
@@ -63580,7 +65277,8 @@ inline void Traffic::parked(vec3 c) {
       else if (slot[v.id] < PARKED)
         moving++;
     }
-  const int room = std::max(0, VEH_MAX - KEEP - other), most = std::max(0, std::min(room - moving, std::max(room / 3, 6)));
+  const int room = std::max(0, VEH_MAX - KEEP - other);
+  parkClose = 0;
   const vec3 q = c + flat(hero.v) * .5f;
   static std::vector<std::pair<float, int>> o;
   o.clear();
@@ -63589,7 +65287,7 @@ inline void Traffic::parked(vec3 c) {
     if (k.car >= 0) {
       Vehicle &v = cars.v[k.car];
       if (!v.on || v.gen != PARKED + i) {
-        slot[k.car] = 0;
+        if (slot[k.car] == PARKED + i) slot[k.car] = 0;
         k.car = -1;
         k.gone = gTime;
         continue;
@@ -63604,38 +65302,55 @@ inline void Traffic::parked(vec3 c) {
       }
     } else if (gTime - k.gone < 900)
       continue;
-    float d = len(flat(k.p - q));
+    const float here = len(k.p - c);
+    const bool priority = here < 20.f, protect = k.car >= 0 && (k.car == hero.veh || k.car == player.target);
+    if (priority || protect) {
+      parkClose++;
+      o.push_back({here - (protect ? 200.f : 100.f), i});
+      continue;
+    }
+    float d = len(k.p - q);
     for (auto &v : cars.v)
-      if (v.on && v.mode == VM_SIM && v.id != hero.veh && dot(v.v, v.v) > 9) d = std::min(d, len(flat(k.p - v.p - v.v * .4f)) + 8);
+      if (v.on && v.mode == VM_SIM && v.id != hero.veh && dot(v.v, v.v) > 9) d = std::min(d, len(k.p - v.p - v.v * .4f) + 8);
     if (k.car >= 0) d *= .85f;
     if (d < 70 || k.car >= 0) o.push_back({d, i});
   }
+  const int most = std::max(0, std::min(room - moving, std::max({room / 3, 6, parkClose})));
   std::sort(o.begin(), o.end());
   kerb = 0;
   for (auto &e : o) kerb += e.first < 55;
   for (size_t e = 0; e < o.size(); e++) {
     Spot &k = spot[o[e].second];
     if ((int)e < most && o[e].first < 70) continue;
-    if (k.car >= 0) {
+    if (k.car >= 0 && k.car != player.target && k.car != hero.veh) {
       slot[k.car] = 0;
       cars.remove(k.car);
       k.car = -1;
     }
   }
-  for (size_t e = 0; e < o.size() && (int)e < most; e++) {
+  int awake = 0;
+  for (const auto &e : o) awake += spot[e.second].car >= 0;
+  for (size_t e = 0; e < o.size() && awake < most; e++) {
     Spot &k = spot[o[e].second];
     if (k.car >= 0 || o[e].first >= 70) continue;
     int free_ = 0;
     for (auto &v : cars.v) free_ += !v.on;
     if (free_ <= KEEP) break;
-    const vec3 p = k.p;
-    const float R = VEH[k.kind].half.x;
-    bool taken = len(flat(hero.p - p)) < 1.2f && !hero.riding();
-    for (auto &v : cars.v)
-      if (v.on && fabsf(v.p.y - p.y) < 3 && len(flat(v.p - p)) < 9) {
-        vec3 l = v.local(p), h = v.s().half;
-        taken |= fabsf(l.x) < h.x + R * .9f && fabsf(l.z) < h.z + VEH[k.kind].half.z * .8f;
-      }
+    const vec3 p = k.p, f = yawDir(k.yaw), r{-f.z, 0, f.x}, h = VEH[k.kind].half;
+    const vec3 ph = hero.p - p;
+    bool taken = !hero.riding() && fabsf(ph.y) < 2 && fabsf(dot(ph, f)) < h.x + .28f && fabsf(dot(ph, r)) < h.z + .28f;
+    for (const auto &v : cars.v) {
+      if (!v.on) continue;
+      if (v.gen == PARKED + o[e].second) { taken = true; break; }  // an old instance is still in use
+      const vec3 d = p - v.p, a = v.s().half;
+      if (fabsf(d.y) > std::max(h.y + a.y, 1.2f) || d.x * d.x + d.z * d.z > 100) continue;
+      const vec3 g = yawDir(v.yaw()), s{-g.z, 0, g.x};
+      bool apart = false;
+      for (vec3 axis : {f, r, g, s})
+        apart |= fabsf(dot(d, axis)) > h.x * fabsf(dot(f, axis)) + h.z * fabsf(dot(r, axis)) +
+                                     a.x * fabsf(dot(g, axis)) + a.z * fabsf(dot(s, axis)) - .08f;
+      if (!apart) { taken = true; break; }
+    }
     if (taken) continue;
     const int i = cars.spawn(k.kind, p, k.yaw, VM_PARKED, k.col);
     if (i < 0) break;
@@ -63643,6 +65358,7 @@ inline void Traffic::parked(vec3 c) {
     cars.v[i].locked = k.locked;
     k.car = i;
     slot[i] = PARKED + o[e].second;
+    awake++;
   }
   // what was ours once and stands about: taken away when nobody can see it any more
   for (size_t i = 0; i < stray.size();) {
@@ -63665,7 +65381,7 @@ inline void Traffic::parked(vec3 c) {
       continue;
     }
     const bool own = v.stolen && !v.wrecked, many = stray.size() > (own ? 14u : v.wrecked ? 4u : 8u);
-    if (v.driver <= DR_CIVIL &&
+    if ((v.driver <= DR_CIVIL || v.driverDisabled()) &&
         ((own ? d > 260 && t > 90 : d > 110 && t > 6) || (many && (own ? d > 110 : d > 22) &&
                                                           t > (own         ? 90
                                                                : v.wrecked ? 15
@@ -63686,6 +65402,7 @@ static const float HANDS[VK_N] = {1, 1, 1.12f, 1, 1, 1, .8f, 1, .95f, .82f, .72f
 
 inline int Traffic::pick(const Agent &a, int id) {  // the way across the next junction
   const auto &nx = gMap.lane[id].next;
+  if (a.gen == cabGen && id >= 0 && id < (int)cabNext.size() && cabNext[id] >= 0) return cabNext[id];
   if (nx.empty()) return -1;
   if (nx.size() == 1) return nx[0];
   const bool long_ = a.kind == VK_BUS || a.kind == VK_LIMO;
@@ -63802,12 +65519,12 @@ inline bool Traffic::beside(const Agent &a, float lat) {
   return false;
 }
 // Room in front of the bumper (way 1) or behind the car (way -1), straight along the body.
-inline float Traffic::space(const Agent &a, int me, float way, int *who) const {
+inline float Traffic::space(const Agent &a, int me, float way, int *who,int omit) const {
   const VehSpec &sp = VEH[a.kind];
   const vec3 f = a.dir * way, rt{-f.z, 0, f.x};
   float room = 20;
   for (auto &o : ob) {
-    if (o.who == me || o.who == 1000 + a.car) continue;
+    if (o.who == me || o.who == 1000 + a.car || o.who==omit) continue;
     const vec3 d = o.p - a.p;
     const float x = dot(d, f), cx = fabsf(dot(o.f, f)), cz = fabsf(dot(o.f, rt));
     if (x < 0 || fabsf(d.y) > 3 || fabsf(dot(d, rt)) > sp.half.z + .25f + o.hx * cz + o.hz * cx) continue;
@@ -63974,7 +65691,10 @@ inline void Traffic::think(int i) {
   // the speed this stretch allows
   float top = l.spd * a.pace;
   const float hands = HANDS[a.kind], bend = 1.9f + a.rude;
-  if (a.panic > 0) top = std::max(top * 1.5f, 14.f);
+  const float rush = a.panic>0 ? a.rush*smooth(0.f,2.4f,a.panic) : 0.f;
+  // A frightened driver actually accelerates off the line, not merely toward a
+  // higher cap. Corner geometry, occupied crossings, people and queues still constrain it.
+  top *= 1.f + rush*(a.kind==VK_BMX ? .24f : a.kind==VK_BUS || a.kind==VK_TRUCK ? .42f : .68f);
   if (a.way > 0 && a.clear <= 0) top *= .30f;
   if (a.limp) top = std::min(top, 5.f);
   if (gEnv.wet > .4f) top *= .88f;
@@ -63989,7 +65709,8 @@ inline void Traffic::think(int i) {
       top = std::min(top, sqrtf(powf(gMap.lane[a.plan[k]].spd * a.pace, 2) + 2 * bend * std::max(0.f, at)));
     at += gMap.lane[a.plan[k]].len;
   }
-  float want = v <= top ? a.A * (1 - powf(v / std::max(.5f, top), 4)) : -std::min(3.f, (v - top) * 1.4f), head = a.panic > 0 ? .5f : a.head;
+  const float launch=a.A*(1.f+1.12f*rush);
+  float want = v <= top ? launch * (1 - powf(v / std::max(.5f, top), 4)) : -std::min(3.f, (v - top) * 1.4f), head = lerp(a.head,.68f,rush);
   int foe = -1;
   float hold = INF, gap = INF, vl = 0;
   // the car ahead on this lane and the next ones
@@ -64037,6 +65758,10 @@ inline void Traffic::think(int i) {
   // anything else in the way: people, wrecks, the player, somebody's tail across the lane
   const float slim = clampf(.36f - a.wait * .04f, 0, .2f);
   Hit h = probe(a, a.latT, slim);
+  // A frightened, committed motorist need not yield to an avatar standing in the lane.
+  // This remembers an actual lane obstacle, not a homing target: leaving the lane avoids the encounter.
+  a.straightRush=a.panic>.65f && h.who==3000 && h.d<10.f && hero.mode==PM_FOOT && !hero.dead &&
+    a.car>=0 && a.drv==DR_CIVIL && StreetGunSound::trait(a.gen,0xec807u)<.63f;
   const float need = v * v / 7 + 5;
   if (h.d < std::min(need + 9, 26.f) && h.who != foe && (h.who >= 1000 || ag[h.who].halt || two || a.wait > 4)) {  // go round it?
     const Road &rd = gMap.road[l.road];
@@ -64046,17 +65771,18 @@ inline void Traffic::think(int i) {
                 left = l.left >= 0       ? 2.1f
                        : rd.back.empty() ? std::max(0.f, curb + mid_ - sp.half.z)
                                          : std::max(0.f, mid_ - sp.half.z - .2f);
-    float bestD = h.d + 5, bl = a.latT;
+    const bool hurry=rush>.15f && (h.who==3000 || (hero.veh>=0 && h.who==1000+hero.veh));
+    float bestD = h.d + (hurry?1.3f:5.f), bl = a.latT;
     const float wide = std::max(1.75f, sp.half.z + .9f);
     for (float q : {.55f, -.55f, 1.05f, -1.05f, wide, -wide}) {
-      if (q > right || -q > left || (!two && a.wait < 1.2f && v > 1 && fabsf(q) > 1.3f)) continue;
+      if (q > right || -q > left || (!two && !hurry && a.wait < 1.2f && v > 1 && fabsf(q) > 1.3f)) continue;
       Hit e = probe(a, q, a.wait > 8 ? .08f : .16f);
-      if (e.d > bestD + fabsf(q) * 2) bestD = e.d, bl = q, h = e;
+      if (e.d > bestD + fabsf(q) * (hurry?.7f:2.f) && !beside(a,q)) bestD=e.d,bl=q,h=e;
     }
-    if (!rd.back.empty() && l.left < 0 && a.wait > 6 && !l.link && end > 24 && l.phase >= 0) {
+    if (!rd.back.empty() && l.left < 0 && a.wait > (hurry?.65f:6.f) && !l.link && end > 24 && l.phase >= 0) {
       const float q = -2 * mid_;
       Hit e = probe(a, q, .2f);
-      if (e.d > bestD + 14) bestD = e.d, bl = q, h = e;
+      if (e.d > bestD + 14 && !beside(a,q)) bestD=e.d,bl=q,h=e;
     }
     if (!beside(a, bl)) a.latT = bl;
     a.mindT = std::min(a.mindT, 0.f);
@@ -64186,6 +65912,27 @@ inline void Traffic::move(int i, float dt) {
   }
   if (a.halt != H_NONE && a.haltLane == a.plan[0]) {
     if (a.haltS - a.s < 14) a.latT = a.haltLat;
+    if(!a.exchanged && a.gen!=cabGen && a.car>=0 && a.v<.05f && a.haltS-a.s<1.2f && (a.halt==H_FARE || a.halt==H_BUS)){
+      Vehicle &v=cars.v[a.car];
+      if(a.halt==H_BUS || !a.vacant) {
+        for(int slot=2;slot<(a.halt==H_BUS?16:4);++slot) if(seatedNpc(v,slot)) {
+          if(alightLife(v,slot,STREET_EXIT_CALM)>=0) {a.exchanged=true;if(a.halt==H_FARE)a.vacant=true;}
+          break;
+        }
+        if(a.halt==H_BUS)a.exchanged=true;
+      } else {
+        const int seat=3; const vec3 door=doorFoot(v,seat); int nearest=-1; float best=5.f;
+        for(int j=0;j<NPC_N;j++){
+          auto &n=life.npc[j]; if(!n.on || n.rag>=0 || n.puppet || n.kit || n.vendor || n.mate>=0 || gTime<n.doorUntil || fabsf(n.p.y-door.y)>.9f) continue;
+          if(n.mode!=Life::M_WALK && !(n.mode==Life::M_GO && len(flat(n.goal-door))<.2f)) continue;
+          float d=len(flat(n.p-door)); if(d<best && v.local(n.p).z>v.s().half.z-.1f){best=d;nearest=j;}
+        }
+        if(nearest>=0) {auto &n=life.npc[nearest];
+          if(best<.68f){startDoor(v,seat,true,n.look,n.p,n.yaw);life.drop(nearest);a.vacant=false;a.exchanged=true;}
+          else {n.mode=Life::M_GO;n.act=Life::AC_NONE;n.goal=door;n.t=-best/2;n.want=1.8f;}
+        }
+      }
+    }
     if (a.v < .05f && a.haltS - a.s < 1.2f && (a.haltT -= dt) <= 0) a.halt = H_NONE, a.haltLane = -1, a.latT = 0, a.sig = VL_LEFT, a.sigT = 2.5f;
   }
   float to = a.latT;
@@ -64236,6 +65983,11 @@ inline void Traffic::move(int i, float dt) {
   const bool dark = gEnv.lamps() || gEnv.rain > .3f || sp.cls == VC_MOTO;
   a.lights = s | (a.late && sp.cls != VC_BICYCLE ? VL_BRAKE : 0) | (dark && sp.cls != VC_BICYCLE ? VL_HEAD : 0) | (a.vacant ? VL_TAXI : 0) |
              (a.honk > 0 ? VL_HORN : 0);
+  if (a.gen == cabGen && cabBeckoning) {
+    a.lights |= VL_LEFT | VL_RIGHT;
+    if (fmodf(clock_, 1.2f) < .20f || (fmodf(clock_, 1.2f) > .36f && fmodf(clock_, 1.2f) < .56f)) a.lights |= VL_HEAD;
+    else if (!dark) a.lights &= ~VL_HEAD;
+  }
 }
 // Hands the agent's state to its vehicle.
 inline void Traffic::sync(int i, float dt) {
@@ -64262,7 +66014,7 @@ inline void Traffic::sync(int i, float dt) {
   c.lane = a.plan[0];
   c.laneS = a.s - sp.axF;
   c.lights = a.lights;
-  c.driver = a.halt == H_GOODS && a.v < .1f && a.haltT > 4 ? (int)DR_NONE : (int)a.drv;
+  c.driver=a.drv; // stopping to unload is not an invisible driver exit
   c.thr = a.acc > .3f ? sat(a.acc / a.A) : 0;
   c.idle = 0;
   const float tr = suspTravel(a.kind);
@@ -64363,11 +66115,12 @@ inline void Traffic::ponder(int i, float dt) {
   const Lane &l = gMap.lane[a.plan[0]];
   const bool car = VEH[a.kind].cls == VC_CAR, real = clock_ >= gTime - .001f;
   const float end = l.len - a.s, near = len(a.p - hero.p);
+  if (a.gen == cabGen) return;  // no random fare, lane switch or backing up outside the agreed route
   if (!l.link && a.halt == H_NONE && end > 26 && a.panic <= 0 && a.way <= 0) {  // reasons to stop at the kerb
     if (a.kind == VK_BUS) {
       for (float s : stops[a.plan[0]])
         if (s > a.s + 6 && s - a.s < 45 && r.chance(.55f)) {
-          a.halt = H_BUS;
+          a.halt = H_BUS; a.exchanged=false;
           a.haltLane = a.plan[0];
           a.haltS = std::min(s + VEH[a.kind].axF * .6f, l.len - 7);
           a.haltT = r.r(7, 13);
@@ -64376,13 +66129,13 @@ inline void Traffic::ponder(int i, float dt) {
         }
     } else if (a.kind == VK_CAB && l.right < 0 && a.s > 8 && end > 34 && a.age > 6 &&
                r.chance(.035f * dt / .27f * (gMap.road[l.road].kind == RK_BRIDGE || l.spd > 16 ? 0 : 1))) {
-      a.halt = H_FARE;
+      a.halt = H_FARE; a.exchanged=false;
       a.haltLane = a.plan[0];
       a.haltS = a.s + a.v * a.v / 3.5f + r.r(5, 14);
       if (a.haltS > l.len - 15)
         a.halt = H_NONE, a.haltLane = -1;
       else
-        a.haltT = r.r(4, 9), a.haltLat = l.phase == 1 ? .32f : .9f, a.vacant = !a.vacant;
+        a.haltT = r.r(4, 9), a.haltLat = l.phase == 1 ? .32f : .9f;
     } else if ((a.kind == VK_VAN || a.kind == VK_TRUCK) && l.right < 0 && l.left >= 0 && l.spd < 16 && a.age > 5 && gEnv.hour > 6 && gEnv.hour < 21 &&
                r.chance(.028f * dt / .27f)) {
       int n = 0;
@@ -64446,24 +66199,44 @@ inline void Traffic::ponder(int i, float dt) {
 }
 
 // ---- what happens to them ----------------------------------------------------
+inline void Traffic::alarmDriver(Agent &a, vec3 source, float level) {
+  // Ambient drivers only. Patrols, mission cars and a dispatched passenger cab
+  // have another controller; never break their route, doors, rider, or fare.
+  if (!a.on || a.drv!=DR_CIVIL || (cabGen && a.gen==cabGen) || level<=0 || gTime<a.alarmAgain) return;
+  Vehicle *car=nullptr;
+  if (a.car>=0) {
+    if (a.car>=VEH_MAX) return;
+    car=&cars.v[a.car];
+    if (!car->on || car->gen!=a.gen || car->driver!=DR_CIVIL || car->mission || car->stolen || car->wrecked ||
+        car->driverDisabled() || car->fireT>0 || car->health<.22f || gTime<car->boardingUntil) return;
+  }
+  const float style=StreetGunSound::trait(a.gen,0xa12ec7u);
+  if (level < .18f+.13f*style) return;
+  a.alarmAgain=gTime+1.1f+style;
+  const bool fresh=a.panic<=0;
+  a.panic=std::max(a.panic,5.f+7.f*level+style*2.f);
+  a.rush=std::max(fresh?0.f:a.rush,clampf(.42f+.48f*level+.21f*style,.45f,1.f));
+  if (!fresh) return; // no path churn, occupant churn, horns or steering resets in a burst
+  a.fear=source;
+  if (a.halt!=H_NONE) {a.halt=H_NONE; a.haltLane=-1; a.latT=0;}
+  if (a.st==T_DRIVE && a.plan[0]>=0) extend(a,gMap.lane[a.plan[0]].link?1:0);
+  if (car) car->driverFlinch=std::max(car->driverFlinch,.32f); // passengers brace at their existing seats too
+  if (level>.55f && style<.43f) blow(a,.62f);
+}
 inline void Traffic::hear(vec3) {
   for (const Event &e : gEvents.last) {
-    const bool shot = e.type == EV_SHOT, bang = e.type == EV_EXPLODE;
+    const bool shot=e.type==EV_SHOT, bang=e.type==EV_EXPLODE;
     if (shot || bang) {
-      for (auto &a : ag)
-        if (a.on && a.st == T_DRIVE) {
-          const float d = len(a.p - e.p);
-          if (d > (bang ? 90 : 55)) continue;
-          const bool fresh = a.panic <= 0;
-          a.panic = std::max(a.panic, r.r(6, 11));
-          a.fear = e.p;
-          if (a.halt != H_NONE) a.halt = H_NONE, a.haltLane = -1, a.latT = 0;
-          if (!fresh) continue;
-          extend(a, gMap.lane[a.plan[0]].link ? 1 : 0);
-          if (r.chance(.25f)) blow(a, .5f);
-          if (a.car >= 0 && a.v < 1.5f && d < 32 && VEH[a.kind].cls == VC_CAR && a.kind != VK_BUS && a.drv == DR_CIVIL && r.chance(d < 14 ? .22f : .06f))
-            getOut(a, 1);
-        }
+      for (auto &a:ag) {
+        if (!a.on || a.drv!=DR_CIVIL || gTime<a.alarmAgain) continue;
+        const vec3 ear=a.p+vec3{0,1.12f,0};
+        const float level=shot?StreetGunSound::strength(e,ear):sat(1.f-len(ear-e.p)/115.f);
+        alarmDriver(a,e.p,level);
+      }
+    } else if (e.type==EV_VEH_ATTACK && e.mag>=0 && e.who>=0 && e.who<VEH_MAX && e.gen) {
+      // A direct impact is noticeable even if its distant origin was not audible.
+      if (slot[e.who]==e.gen)
+        for (auto &a:ag) if (a.on && a.car==e.who && a.gen==e.gen) {alarmDriver(a,e.p,.94f); break;}
     } else if (e.type == EV_HORN && e.by == DR_PLAYER) {
       const vec3 f = yawDir(hero.yaw);
       for (auto &a : ag)
@@ -64515,15 +66288,13 @@ inline void Traffic::hear(vec3) {
 inline void Traffic::getOut(Agent &a, int mood) {
   if (a.car < 0) return;
   Vehicle &c = cars.v[a.car];
-  const Look who = crewOf(c);
-  const vec3 d = c.s().door;
-  vec3 q = c.at({d.x, 0, d.z * (a.kind == VK_BUS ? 1.05f : 1.f)});
-  q.y = W.ground(q.x, q.z, c.p.y + .8f).y;
-  life.stepOut(q, atan2f(hero.p.z - q.z, hero.p.x - q.x) + (mood ? PI : 0), who, mood);
+  const Look who=crewOf(c);
+  if(alightLife(c,0,mood)<0) return;
+  const vec3 q=doorFoot(c,0);
   noiseAt(SX_DOOR, q, .5f);
   if (!mood) noiseAt(SX_SHOUT, q + vec3{0, 1.6f, 0}, .8f, who.fem ? 1.6f : 1);
   c.driver = DR_NONE;
-  c.door = c.s().cls == VC_CAR && a.kind != VK_BUS ? 1.f : 0;
+  c.door=0; // the corresponding real panel follows the recorded body now
   c.locked = false;
   c.in = VehCtl();
   if (c.mode == VM_RAIL) c.mode = VM_SIM, c.in.hand = true;
@@ -64533,6 +66304,63 @@ inline void Traffic::getOut(Agent &a, int mood) {
   a.on = false;
   a.car = -1;
 }
+inline bool Traffic::canDart(const Agent &a,const Vehicle &c) const {
+  return a.on && c.on && a.car==c.id && a.gen==c.gen && a.drv==DR_CIVIL && c.driver==DR_CIVIL &&
+    (!cabGen || a.gen!=cabGen) && !c.mission && !c.stolen && c.s().cls==VC_CAR && !c.wrecked &&
+    !c.driverDisabled() && c.health>=.25f && c.fireT<=0 && c.up().y>.75f && !(c.broken>>VP_WHEEL_FL&15) &&
+    gTime>=c.boardingUntil && !c.pendingDoorExit && !c.releaseSeats && player.target!=c.id;
+}
+inline bool Traffic::dartSoon(const Agent &a,const Vehicle &c) const {
+  const bool playerBlock=a.foe==3000 || (hero.veh>=0 && a.foe==1000+hero.veh);
+  const bool commit=a.straightRush && hero.mode==PM_FOOT && !hero.dead && len(flat(c.p-hero.p))<12.f;
+  return a.panic>.65f && a.v<15 && (commit || (a.cd[2]<clampf(4.5f+.48f*a.v,4.5f,10.f) && playerBlock)) &&
+    gTime>=a.dartRetry && canDart(a,c) && (commit || a.shut || fabsf(a.latT-a.lat)<.5f || a.v<.8f);
+}
+// Physical, short-lived escape only for an ambient car boxed in at close range. No forced movement,
+// damage or walk-on body: the ordinary wheel, map-solid, and vehicle solvers handle this.
+inline void Traffic::dartDrive(int i,float dt) {
+  Agent &a=ag[i];Vehicle &c=cars.v[a.car];a.dart+=dt;a.dartRetry=gTime+1.f;
+  const vec3 f=norm(flat(c.fwd())), rt{-f.z,0,f.x};
+  float laneS=0;int l=gMap.nearest(c.p,&laneS,f,true,17);
+  if(l<0) l=gMap.nearest(c.p,&laneS,{},true,21);
+  const bool keepLane=a.straightRush && a.dart<2.1f && a.panic>.65f && hero.mode==PM_FOOT && !hero.dead;
+  const float ahead=space(a,i,1,nullptr,keepLane?3000:-99), behind=space(a,i,-1);
+  const bool blocked=ahead<3.f;
+  if((a.dart<=dt*1.5f || !a.dartSide) && l>=0) {
+    const auto &road=gMap.lane[l];vec3 D;auto mid=gMap.at(l,laneS,&D);
+    float side=dot(hero.p-c.p,rt);
+    a.dartSide=fabsf(side)>.32f ? (side>0?-1.f:1.f) :
+       road.right<0 && road.left>=0 ? -1.f : road.left<0 && road.right>=0 ? 1.f :
+       StreetGunSound::trait(a.gen,0xa43u)<.5f?-1.f:1.f;
+    float off=dot(c.p-mid,rt);if(fabsf(off)>2.5f && off*a.dartSide>0)a.dartSide=-a.dartSide;
+  }
+  const bool boxed=blocked && behind>1.1f && c.speed()<2.3f;
+  bool reverse=boxed && fmodf(a.dart,2.7f)<.70f;
+  vec3 ray=reverse?-f:f;
+  const auto solidRoom=[&](vec3 dir,float reach){
+    const vec3 nose=c.p+vec3{0,.65f,0}+dir*(c.s().half.x-.18f);
+    return std::min(W.ray(nose+rt*c.s().half.z*.72f,dir,reach,true),W.ray(nose-rt*c.s().half.z*.72f,dir,reach,true));
+  };
+  if(reverse && solidRoom(ray,2.2f)<.95f) reverse=false;
+  vec3 goal=c.p+f*10.f;
+  if(l>=0){const auto&road=gMap.lane[l];vec3 D;const auto base=gMap.at(l,std::min(laneS+9.f,road.len),&D);
+    vec3 n{-D.z,0,D.x};
+    const float extra=!keepLane && (blocked || a.dart<1.4f) ? a.dartSide*1.7f : 0.f;
+    goal=base+n*extra;
+    if(laneS+7.f>road.len && !road.next.empty()) goal+=D*5.f;
+  }
+  const vec3 q=c.local(goal);
+  c.in=VehCtl(); c.in.steer=reverse?-.64f*a.dartSide:clampf(1.95f*atan2f(q.z,std::max(.7f,q.x))+(blocked?.45f*a.dartSide:0),-1.f,1.f);
+  const float forward=solidRoom(f,6.2f);
+  if(reverse) c.in.thr=c.speed()>-2.8f?-.70f:0;
+  else if(forward<1.25f) {c.in.brk=.78f;if(behind>1.2f && solidRoom(-f,2.2f)>1.05f && c.speed()<.7f){c.in.brk=0;c.in.thr=-.53f;c.in.steer=-.68f*a.dartSide;}}
+  else {const float cap=blocked?4.6f:a.panic>0?9.f:4.5f;
+    if(c.speed()<cap && forward>1.25f) c.in.thr=blocked?.64f:.83f;
+    if(c.speed()>cap+1 || (forward<2.8f && c.speed()>3)) c.in.brk=.61f;}
+  if(a.dart>(keepLane?2.1f:1.0f) && !blocked && rejoin(a,true)) return;
+  if(a.dart>3.1f && !blocked && (l<0 || a.panic<=0)){a.darting=false;a.dart=0;a.tm=0;}
+  // If genuinely boxed on all sides it is fine to remain seated and retry, never teleport or eject.
+}
 // Physics has this car. When it has come to rest its driver collects himself and drives on, limps on, or gives up.
 inline void Traffic::crashed(int i, float dt) {
   Agent &a = ag[i];
@@ -64541,6 +66369,18 @@ inline void Traffic::crashed(int i, float dt) {
   a.dir = norm(flat(c.fwd()));
   a.v = len(c.v);
   a.tm += dt;
+  a.panic=std::max(0.f,a.panic-dt);
+  if (c.driverDisabled() && !c.wrecked) {
+    // Garage owns the timed horn, steering and braking after the driver is lost.
+    if (a.v < .65f) {
+      if (c.kind == VK_CAB || c.kind == VK_BUS) player.emptyOut(c, 1);
+      slot[a.car] = 0;
+      stray.push_back({a.car, a.gen, gTime});
+      a.on = false;
+      a.car = -1;
+    }
+    return;
+  }
   if (player.target == a.car) {
     a.tm = 0;
     if (c.mode == VM_RAIL) c.mode = VM_SIM;
@@ -64554,6 +66394,13 @@ inline void Traffic::crashed(int i, float dt) {
       return;
     }
   }
+  if(c.attackT>0 && a.panic<=0 && canDart(a,c)) alarmDriver(a,hero.p,.94f);
+  // A small fixed temperament slice will actually bail after a close, direct attack.
+  // Never roll this dice every tick, or roll it at all just because someone blocks the lane.
+  if(c.attackT>0 && canDart(a,c) && a.v<.72f && a.tm>.34f && !a.darting &&
+     StreetGunSound::trait(a.gen,0xbac233u)<.075f && len(flat(c.p-a.fear))<15.f) {
+    getOut(a,STREET_EXIT_FLEE);return;
+  }
   const Vehicle *h = hero.mode == PM_CAR && hero.veh >= 0 && hero.veh != a.car ? &cars.v[hero.veh] : nullptr;
   const bool shoved = h && h->in.thr > .3f && dot(h->fwd(), c.p - h->p) > 0 &&
                       len(flat(h->p - c.p)) < c.s().half.x + h->s().half.x + .7f;  // his foot slips off the brake when the player pushes
@@ -64562,16 +66409,26 @@ inline void Traffic::crashed(int i, float dt) {
   c.lights |= a.limp ? VL_LEFT | VL_RIGHT : 0;
   const bool bad = c.health < .22f || c.fireT > 0 || c.wrecked || c.up().y < .5f || c.broken >> VP_WHEEL_FL & 15, still = len(c.v) < .4f;
   if (bad && (still || c.fireT > 1.2f) && a.tm > .8f) {
+    if (still && !c.wrecked && (c.kind==VK_BUS || c.kind==VK_CAB) && a.gen!=cabGen) player.emptyOut(c,1);
     getOut(a, c.fireT > 0 || c.health < .1f || (a.gen & 3) ? 1 : 0);
     return;
+  }
+  if(!bad && canDart(a,c) && (a.panic>0 || a.darting)) {
+    if(a.darting) {dartDrive(i,dt);return;}
+    if(a.st==T_HIT && c.attackT>0 && !c.attackGun && a.v<.72f &&
+       StreetGunSound::trait(a.gen,0xbac233u)<.075f && a.tm<.38f) return;
+    if(a.st==T_HIT && a.tm>(c.attackT>0?.30f:.53f)) {
+      if(a.v<1.2f && rejoin(a)) return;
+      a.st=T_BACK;a.dart=0;a.darting=true;dartDrive(i,dt);return;
+    }
   }
   if (!still && a.st == T_HIT) return;
   if (a.st == T_HIT) {
     a.wait += dt;
-    const float dazed = 1.0f + (a.gen % 13) * .16f + sat(c.hitV / 14) * 1.5f;
+    const float dazed = a.panic>0 && c.attackGun && c.hitV<2.5f ? .28f : 1.0f + (a.gen % 13) * .16f + sat(c.hitV / 14) * 1.5f;
     if (a.wait < dazed) return;
     const bool him = c.blame == DR_PLAYER && len(hero.p - c.p) < 24;
-    if (him && c.hitV > 3 && (a.gen >> 3) % 100 < 30 && a.kind != VK_BUS && VEH[a.kind].cls == VC_CAR) {
+    if (him && a.panic<=0 && c.hitV > 3 && StreetGunSound::trait(a.gen,0xbac233u)<.075f && a.kind != VK_BUS && VEH[a.kind].cls == VC_CAR) {
       getOut(a, (a.gen >> 6) % 3 == 0);
       return;
     }
@@ -64583,6 +66440,8 @@ inline void Traffic::crashed(int i, float dt) {
   }
   if (rejoin(a)) return;
   if (a.tm > 13) {
+    // A roadworthy frightened driver waits for room rather than becoming an endless source of pedestrians.
+    if(a.darting || (canDart(a,c) && len(flat(hero.p-c.p))<12.f && a.dartRetry>=0)) {a.tm=0; a.darting=true;dartDrive(i,dt);return;}
     getOut(a, 0);
     return;
   }  // steer back by hand, forwards and backwards in turns
@@ -64603,11 +66462,11 @@ inline void Traffic::crashed(int i, float dt) {
   c.lights |= VL_LEFT | VL_RIGHT;
 }
 // A car that stands more or less along a lane is put back on its rails exactly where it is.
-inline bool Traffic::rejoin(Agent &a) {
+inline bool Traffic::rejoin(Agent &a,bool rolling) {
   Vehicle &c = cars.v[a.car];
   const VehSpec &sp = c.s();
   if (c.up().y < .985f && fabsf(c.p.y) < .3f) return false;
-  if (len(c.v) > 1.2f || len(c.w) > .5f) return false;
+  if (len(c.v) > (rolling?11.f:1.2f) || len(c.w) > (rolling?.65f:.5f)) return false;
   const vec3 F = c.at({sp.axF, 0, 0}), f = norm(flat(c.fwd()));
   float s = 0;
   int l = gMap.nearest(F, &s, f, false, 4.4f);
@@ -64632,6 +66491,8 @@ inline bool Traffic::rejoin(Agent &a) {
   s = clampf(s + dot(F - p, d), 0, gMap.lane[l].len);
   eval(l, s, p, d);
   const float side = dot(F - p, vec3{-d.z, 0, d.x});
+  if (rolling && (dot(d,f)<.91f || fabsf(side)>2.05f || fabsf(F.y-p.y)>.16f ||
+      c.up().y<.98f || c.speed()<-.05f || len(flat(c.v)-f*c.speed())>1.3f)) return false;
   if (dot(d, f) < .62f || fabsf(side) > 4.2f || fabsf(F.y - p.y) > .35f || s < .5f || s > gMap.lane[l].len - .5f) return false;
   a.plan[0] = l;
   a.back[0] = a.back[1] = -1;
@@ -64639,7 +66500,7 @@ inline bool Traffic::rejoin(Agent &a) {
   a.lat = side;
   a.latV = 0;
   a.latT = 0;
-  a.v = a.acc = a.want = 0;
+  a.acc=a.want=0; a.v=rolling?std::max(0.f,c.speed()):0.f;
   a.F = F;
   a.F.y = p.y;
   a.T = c.at({sp.axR, 0, 0});
@@ -64657,7 +66518,8 @@ inline bool Traffic::rejoin(Agent &a) {
   a.at = tick;
   c.mode = VM_RAIL;
   c.lane = l;
-  c.v = c.w = {0, 0, 0};
+  c.v = f*a.v;c.w={};
+  a.darting=a.straightRush=false;a.dart=0;
   sort();
   return true;
 }
@@ -64695,7 +66557,8 @@ inline bool Traffic::adopt(int car, bool steer) {
 // An abandoned car or motorcycle stands in the way: whoever walks closest goes there, gets in and drives on.
 inline bool Traffic::fetch(int car) {
   Vehicle &v = cars.v[car];
-  const vec3 f = yawDir(v.yaw()), to = v.p + vec3{f.z, 0, -f.x} * (v.up().y < .6f ? 1.3f : v.s().half.z + .45f);
+  if(gTime<v.boardingUntil || v.driver!=DR_NONE) return false;
+  const vec3 to=doorFoot(v,0);
   int b = -1;
   float bd = 26;
   for (int i = 0; i < NPC_N; i++) {
@@ -64703,10 +66566,11 @@ inline bool Traffic::fetch(int car) {
     if (!n.on || n.rag >= 0 || n.puppet || n.vendor || n.kit || n.car >= 0) continue;
     const float D = len(flat(n.p - to));
     if ((n.mode == Life::M_GO || n.mode == Life::M_ACT) && len(flat(n.goal - to)) < .5f) {
-      if (D > .8f && (n.t < 0 || D > 2.6f)) return false;
+      if (D > .72f || gTime<n.doorUntil) return false;
       v.driver = DR_CIVIL;
       if (v.up().y < .9f) v.q = qaxis({0, 1, 0}, -v.yaw()), v.p.y += .3f, v.w = v.v = {0, 0, 0};
       if (adopt(car, true)) {
+        startDoor(v,0,true,n.look,n.p,n.yaw);
         life.drop(i);
         v.in = VehCtl();
         return true;
@@ -64785,7 +66649,10 @@ inline void Traffic::gather(const Snap &s, const View &v) {
   }
   for (int i : near_) {
     const Spot &k = spot[i];
-    if ((s.t - k.gone < 900 && s.t > k.gone) || !inView(k.p, 4) || len(k.p - v.eye) > 250 || real(PARKED + i)) continue;
+    if ((s.t - k.gone < 900 && s.t >= k.gone) || !inView(k.p, 4) || len(k.p - v.eye) > 250 || real(PARKED + i)) continue;
+    // Near the live player render only a real body: if the space is occupied or the pool is
+    // momentarily full, don't offer a visible parked car with no door to interact with.
+    if (v.live && fabsf(s.t - gTime) < .06f && dot(k.p - hero.p, k.p - hero.p) < 13 * 13) continue;
     VehS o;
     o.p = k.p;
     o.q = qaxis({0, 1, 0}, -k.yaw);
@@ -65033,8 +66900,18 @@ static void paintPlaces() {
 }
 
 // ---- what lies about ----
-enum PickKind { PU_TAPE, PU_FOOD, PU_ARMOR, PU_BAT, PU_PISTOL, PU_SMG, PU_BRIBE, PU_CASH, PU_N };
-static const unsigned PICK_COL[PU_N] = {0xff5fa2, 0x5fe07a, 0x4aa8ff, 0xffa24a, 0xffa24a, 0xff6a3a, 0xffd84a, 0x7af08a};
+enum PickKind { PU_TAPE, PU_FOOD, PU_ARMOR, PU_BAT, PU_PISTOL, PU_SMG, PU_BRIBE, PU_CASH, PU_RIFLE, PU_RPG, PU_N };
+static const unsigned PICK_COL[PU_N] = {0xff5fa2, 0x5fe07a, 0x4aa8ff, 0xffa24a, 0xffa24a, 0xff6a3a, 0xffd84a, 0x7af08a, 0x61dbc5, 0xfb6a49};
+static int weaponPick(int k) {
+  switch(k) {
+    case PU_BAT: return WP_BAT;
+    case PU_PISTOL: return WP_PISTOL;
+    case PU_SMG: return WP_SMG;
+    case PU_RIFLE: return WP_RIFLE;
+    case PU_RPG: return WP_RPG;
+    default: return WP_FISTS;
+  }
+}
 struct Pick {
   int kind;
   vec3 p;
@@ -65075,6 +66952,8 @@ static const Pick PICKS[] = {
     {PU_BAT, {-78.6f, 1, 41.2f}, 40},
     {PU_PISTOL, {-78.6f, 1, 42}, 220},
     {PU_ARMOR, {-78.6f, 1, 42.8f}, 250},
+    {PU_RIFLE, {-78.6f, 1, 44.65f}, 2200}, // second table at Sal's
+    {PU_RPG, {-78.6f, 1, 46.0f}, 4000},
 };
 static const int PICK_N = sizeof PICKS / sizeof *PICKS;
 
@@ -65087,7 +66966,8 @@ static const Booth SPRAY[] = {{"NO QUESTIONS AUTO PAINT", {-298.6f, CURB, -52}, 
                               {"NO QUESTIONS, SOUTH", {312, CURB, 649.5f}, PI / 2},
                               {"NO QUESTIONS, NEW JERSEY", {-1724.4f, NJ_Y, 177}, 0}};
 static const int SPRAY_N = 3;
-static const Booth STALL[] = {{"SAL'S SURPLUS", {-78.6f, CURB, 41.6f}, 0}};
+static const Booth STALL[] = {{"SAL'S SURPLUS", {-78.6f, CURB, 41.6f}, 0},
+                              {"SAL'S SURPLUS", {-78.6f, CURB, 45.3f}, 0}};
 static const Booth SAFE{"HOME", {54.6f, 1, -11.2f}, PI / 2}, WANTED{"ADOPTION LIST", {-1221, NJ_LOW, 604}, 0}, MOTORS{"MURRAY'S MOTORS", {-77, 1, 31.5f}, PI};
 
 // Sixty tapes of the skate video Mina shot all summer.
@@ -65612,16 +67492,16 @@ struct Places {
       default:
         break;
     }
-    int w = kind == PU_BAT ? WP_BAT : kind == PU_PISTOL ? WP_PISTOL : kind == PU_SMG ? WP_SMG : 0;
+    const int w = weaponPick(kind);
     if (w) {
       if (!hero.has[w]) hero.weapon = w;
       hero.has[w] = true;
-      hero.ammo[w] = std::min(400, hero.ammo[w] + (w == WP_BAT ? 1 : w == WP_PISTOL ? 34 : 90));
+      hero.ammo[w] = std::min(400, hero.ammo[w] + (w == WP_BAT ? 1 : w == WP_PISTOL ? 34 : w == WP_RPG ? 4 : w == WP_RIFLE ? 64 : 90));
       snd.play(SX_RELOAD, .7f);
     }
   }
   static const char *label(int kind) {
-    static const char *n[] = {"Tape", "Hot dog", "Vest", "Bat", "Pistol", "Submachine gun", "Bribe", "Cash"};
+    static const char *n[] = {"Tape", "Hot dog", "Vest", "Bat", "Pistol", "Submachine gun", "Bribe", "Cash", "Switchback rifle", "Comet RPG"};
     return n[kind];
   }
   bool full(int kind) const { return kind == PU_FOOD ? hero.hp > .99f : kind == PU_ARMOR ? hero.armor > .99f : kind == PU_BRIBE ? hero.heat <= 0 : false; }
@@ -65648,7 +67528,7 @@ struct Places {
       back[i] = std::max(0.f, back[i] - dt);
       const Pick &q = PICKS[i];
       if (back[i] > 0 || len2(flat(q.p - hero.p)) > 60 * 60) continue;
-      if (q.kind != PU_BRIBE || hero.heat > 0) gDash.blip(q.p, PICK_COL[q.kind], q.kind >= PU_BAT && q.kind <= PU_SMG ? BI_GUN : BI_DOT);
+      if (q.kind != PU_BRIBE || hero.heat > 0) gDash.blip(q.p, PICK_COL[q.kind], weaponPick(q.kind) ? BI_GUN : BI_DOT);
       if (!up || !near2(onLand(q.p), hero.p, reach, 2.4f)) continue;
       if (q.price) {
         if (i == buy && (gDash.tipT <= 0 || gDash.tip.compare(0, 7, "That is")))
@@ -65913,8 +67793,7 @@ struct Places {
       float h = lying ? 1.02f : .85f + .07f * sinf(t * 2.2f);
       mat4 X = mTrans(p + vec3{0, h, 0}) * mYaw(lying ? 0 : t * 1.9f);
       vec3 c = rgb(PICK_COL[kind]);
-      if (kind >= PU_BAT && kind <= PU_SMG) {
-        int w = kind - PU_BAT + WP_BAT;
+      if (int w = weaponPick(kind)) {
         mat4 G = w == WP_BAT ? mTrans({-.28f, 0, 0}) * mQuat(qaxis({0, 1, 0}, PI / 2)) : mTrans({-.09f, -.08f, 0}) * mQuat(qaxis({1, 0, 0}, -PI / 2));
         R.inst(&player.gun[w], X * mScale(1.5f) * G);
       } else
@@ -66110,8 +67989,58 @@ struct CastMember {
     float t;
     vec3 p;
     float yaw, sp, ph;
+    int16_t fearPose=PK_NONE; float fearAmount=0;
   };
-  bool on = false, vanish = false;
+  // Named pedestrians keep their scripted destinations, but listen to the same street as passers-by.
+  uint32_t earSeed=1, episode=0;
+  float alarmFrom=-1000, alarmUntil=-1000, lastHeard=-1000;
+  vec3 escapeGoal{};
+  bool runsOnAlarm=false, noiseDetour=false;
+  int16_t visibleFear=PK_NONE; float visibleAmount=0;
+  void liveNoisePose(NpcS& n) const {
+    n.pose=visibleFear;
+    if(visibleFear==PK_COWER)n.a=visibleAmount;
+    if(visibleFear==PK_RUN)n.b=visibleAmount;
+  }
+  void hearStreet(bool mayDetour) {
+    if(!on || hp<=0 || who==C_DEX || gTime<doorUntil || seatedIn>=0) return;
+    float best=0; vec3 source{};
+    for(const Event& e:gEvents.last) {
+      if(e.type!=EV_SHOT)continue;
+      float v=StreetGunSound::strength(e,p+vec3{0,1.34f,0});
+      if(v>best){best=v;source=e.p;}
+    }
+    if(best<.12f) return;
+    if(gTime-lastHeard>.075f && gTime>alarmUntil) {
+      ++episode; Rng n(earSeed^episode*0x85ebca6bu);
+      alarmFrom=gTime; runsOnAlarm=n.chance(.62f);
+      noiseDetour=mayDetour && runsOnAlarm && there();
+      if(noiseDetour){
+        vec3 away=flat(p-source);
+        if(dot(away,away)<.005f) away=yawDir(face);
+        away=norm(away);
+        float side=n.r(-.35f,.35f);away=norm(away+vec3{-away.z,0,away.x}*side);
+        const float reach=n.r(2.6f,4.2f);
+        const vec3 chest=p+vec3{0,.92f,0};
+        const float clear=std::max(0.f,W.sight(chest,away,reach,true)-.46f);
+        escapeGoal=p+away*std::min(reach,clear);
+        if(clear<.75f)noiseDetour=false;
+      }
+    }
+    lastHeard=gTime;alarmUntil=std::max(alarmUntil,gTime+1.6f+1.8f*best);
+  }
+  float hailFrom=-1000, hailTo=-1000;
+  Skel walkingPose(NpcS n,const Snap&s) const {
+    // Use the ordinary sidewalk hailing gesture, unless the actor is walking or reacting to danger.
+    if(s.t>=hailFrom && s.t<hailTo && n.pose==PK_NONE && n.speed<.5f){
+      n.hold=HD_HAIL;n.phone=smooth(0.f,.5f,s.t-hailFrom)*(.67f+.33f*sinf((s.t-hailFrom)*3.f));
+      return personSkel(n,look,s);
+    }
+    return npcSkel(n,look,s);
+  }
+  bool on = false, vanish = false, approaching=false;
+  float hp=1.f,defeatedAt=-1;int doorCar=-1;uint32_t doorGen=0;
+  int seatedIn=-1,seat=-1;uint32_t seatGen=0;float doorFrom=-1,doorUntil=-1;
   int who = 0;
   Look look;
   vec3 p, to, home;
@@ -66123,6 +68052,7 @@ struct CastMember {
     on = true;
     who = w;
     look = castLook(w, seed);
+    earSeed=(seed+uint32_t(w+3)*0x9e3779b9u)^(uint32_t(int(floorf(at.x*8)))*0x85ebca6bu)^(uint32_t(int(floorf(at.z*8)))*0xc2b2ae35u);
     p = to = home = onLand(at);
     yaw = face = y;
   }
@@ -66132,11 +68062,50 @@ struct CastMember {
     vanish = gone;
     stuck = 0;
   }
+  bool board(Vehicle& c,int slot,float pace_) {
+    if(hp<=0)return false;
+    if(!on) return true;
+    if(len(c.v)>1.55f || c.wrecked || (slot==0 && c.driver==DR_PLAYER)) return false;
+    const vec3 q=doorFoot(c,slot);vec3 dest=q;
+    const vec3 u=c.local(p),l=c.local(q);const vec3 h=c.s().half;
+    if(u.z*l.z<0 && fabsf(u.x)<h.x+.52f) dest=c.at({u.x>0?h.x+.72f:-h.x-.72f,0,u.z<0?-h.z-.55f:h.z+.55f});
+    else if(u.z*l.z<0) dest=c.at({u.x>0?h.x+.72f:-h.x-.72f,0,l.z});
+    if(!approaching || len(flat(dest-to))>.12f) walk(dest,pace_);
+    approaching=true;vanish=false;
+    if(len(flat(q-p))>.69f || fabsf(p.y-q.y)>1.0f || doorLedger.busy(c.id,c.gen,slot,gTime)) return false;
+    seat=slot;seatedIn=doorCar=c.id;seatGen=doorGen=c.gen;
+    hp=std::min(.68f,hp);
+    if(slot==0 && c.driver==DR_NONE) c.driver=DR_RACER;
+    doorFrom=gTime;doorUntil=startDoor(c,slot,true,look,p,yaw);on=false;approaching=false;
+    if(slot>0)c.passengerDamage[slot]=.68f-hp;
+    snd.play(SX_DOOR,.45f);return true;
+  }
+  void alight(Vehicle& c,int slot,float side=0) {
+    if(hp<=0 || !canWalkOutOfSeat(c,slot)){hp=0;on=false;seatedIn=-1;return;}
+    doorCar=c.id;doorGen=c.gen;
+    seat=slot;seatedIn=-1;seatGen=0;on=true;vanish=approaching=false;
+    p=to=home=doorFoot(c,slot,side);yaw=face=c.yaw()+sgn(doorAxis(c,slot,side).z)*PI/2;sp=0;
+    doorFrom=gTime;doorUntil=startDoor(c,slot,false,look,p,yaw,0,side);
+  }
   bool there() const { return len(flat(to - p)) < .5f; }
-  void step(float dt) {
-    if (!on) return;
-    vec3 w = flat(to - p);
-    float d = len(w), want = d > .35f ? pace : 0;
+  void step(float dt,bool freeToStepAside=false) {
+    if (!on || gTime<doorUntil) return;
+    hearStreet(freeToStepAside);
+    const bool alarm=gTime<alarmUntil && hp>0 && who!=C_DEX;
+    const bool travel=approaching || vanish || (!freeToStepAside && !there());
+    const bool retreat=alarm && freeToStepAside && noiseDetour && !approaching && !vanish;
+    vec3 w=flat((retreat?escapeGoal:to)-p);
+    float d=len(w),want=d>.35f ? pace : 0;
+    visibleFear=PK_NONE;visibleAmount=0;
+    if(alarm) {
+      if((travel || retreat) && d>.36f) {
+        want=std::max(want,3.8f);visibleFear=PK_RUN;visibleAmount=.66f;
+      } else {
+        // Waiting actors stay available to the job; nobody breaks out of a door animation.
+        d=want=0;visibleFear=PK_COWER;
+        visibleAmount=smooth(0.f,.30f,gTime-alarmFrom)*smooth(0.f,.45f,alarmUntil-gTime);
+      }
+    }
     for (auto &c : cars.v)
       if (c.on && c.mode == VM_SIM && len2(c.p - p) < 64) {
         vec3 l = c.local(p + vec3{0, .8f, 0});
@@ -66148,6 +68117,7 @@ struct CastMember {
           if (tick % 90 == 0) snd.play(SX_SHOUT, .5f, 0, look.fem ? 1.6f : 1);
         }
       }  // out of the way of cars
+    if(alarm && d>1 && want>2.5f && visibleFear==PK_COWER){visibleFear=PK_RUN;visibleAmount=.6f;}
     sp = damp(sp, want, 8, dt);
     if (d > .35f) {
       vec3 dir = norm(w), was = p, n;
@@ -66159,7 +68129,7 @@ struct CastMember {
         if ((stuck += dt) > 1.2f) {
           p += vec3{-dir.z, 0, dir.x} * (dt * 2);
         }
-        if (stuck > 5) p = onLand(to + vec3{0, .5f, 0});
+        if (stuck > 5 && !approaching && !retreat && ::unseen(p,35)) p = onLand(to + vec3{0, .5f, 0});
       }
     } else if (vanish)
       on = false;
@@ -66167,16 +68137,18 @@ struct CastMember {
     ph += sp * dt * TAU / strideOf(std::max(.5f, sp));
     if (tick++ % 6 == 0) {
       if (past.size() > 600) past.erase(past.begin(), past.begin() + 200);
-      past.push_back({gTime, p, yaw, sp, ph});
+      past.push_back({gTime,p,yaw,sp,ph,visibleFear,visibleAmount});
     }
   }
   void draw(MB &b, const Snap &s, const View &v, bool talking) const {
+    if((defeatedAt>=0 && s.t>=defeatedAt) || (s.t>=doorFrom && (s.t<doorUntil || seatedIn>=0))) return;
     NpcS n;
     n.id = (int16_t)(900 + who);
     n.p = p;
     n.yaw = yaw;
     n.phase = ph;
     n.speed = sp;
+    liveNoisePose(n);
     if (replay.on) {
       if (past.empty() || s.t < past[0].t) return;
       for (size_t i = past.size(); i-- > 0;)
@@ -66187,6 +68159,9 @@ struct CastMember {
           n.yaw = lerpAng(a.yaw, c.yaw, k);
           n.phase = lerp(a.ph, c.ph, k);
           n.speed = a.sp;
+          const Past& pose=k<.5f?a:c;
+          n.pose=pose.fearPose;n.a=n.pose==PK_COWER?pose.fearAmount:0;
+          n.b=n.pose==PK_RUN?pose.fearAmount:0;
           break;
         }
     } else if (!on)
@@ -66194,7 +68169,7 @@ struct CastMember {
     float d = len(n.p - v.eye);
     if (d > 150) return;
     n.talk = talking ? 1.f : 0;
-    const Skel sk = npcSkel(n, look, s);
+    const Skel sk = walkingPose(n,s);
     drawPerson(b, sk, look, lodFor(d));
     fx.feet(sk, d);
   }
@@ -66208,6 +68183,7 @@ struct Driver {
   size_t k = 0;
   bool ghost = false;
   float v = 0, ghostT = 0, still = 0;
+  float alertUntil=-1000;
   int tick = 0;
   bool land = true;
   static bool loaded(vec3 p) {
@@ -66216,9 +68192,17 @@ struct Driver {
     return false;
   }
   void drive(Vehicle &c, vec3 goal, vec3 goalV, float top, bool rude, float dt) {
+    if(c.driverDisabled()){ghost=false;still=0;c.lane=-1;c.mode=VM_SIM;return;} // the driverless physics sequence now owns it
     if (c.wrecked) {
       c.in = VehCtl();
       return;
+    }
+    if(c.driver>DR_PLAYER && c.driver!=DR_COP && top>2.f && gTime>c.boardingUntil){
+      for(const Event& e:gEvents.last)if(e.type==EV_SHOT){
+        const float heard=StreetGunSound::strength(e,c.p+vec3{0,.7f,0});
+        if(heard>.25f)alertUntil=std::max(alertUntil,gTime+1.6f+2.6f*heard);
+      }
+      if(gTime<alertUntil){top=std::max(top,std::min(top*1.22f,18.f));rude=true;}
     }
     float d = len(c.p - hero.p);
     if (tick++ % 20 == 0) land = loaded(c.p) && loaded(c.p + c.fwd() * 12);
@@ -66437,21 +68421,24 @@ static const std::vector<vec3> RUN_BIKES = {{440, 1, 166},    {440, 1, 330},    
 static const std::vector<vec3> RUN_CARS = {{1804, 1, -763}, {1584, 1, -765}, {1232, 1, -765}, {880, 1, -765}, {792, 1, -646}, {792, 1, -266}, {792, 1, 38},
                                            {792, 1, 330},   {704, 1, 375},   {352, 1, 375},   {0, 1, 375},    {-350, 1, 375}, {-434, 1, 260}, {-434, 1, 86}};
 
+#include "windows/yellow_shift.hpp"
+
 struct Missions {
   enum { TAXI = 20, VIGIL, STREET, CROSS, TRICKS };
   int cur = -1, st = 0;
   float t = 0, total = 0;
   bool fresh = false, enter = false;
   uint32_t done = 0;
-  int failed = -1;
+  int failed = -1,lostCastJob=-1;
   float failT = 0, restT = 0;
-  bool story = false;
+  bool story = false, autoTutorial = false;  // only the unsolicited Block Party opener can yield to a hail
   int calls = 0;
   struct Slot {
     int i = -1;
     uint32_t gen = 0;
   };
   Slot car[12];
+  YellowShift yellow; // never persisted; bound to one vehicle generation
   CastMember act[8];
   Race race;
   Driver drv[8];
@@ -66636,8 +68623,11 @@ struct Missions {
   bool talking() const { return !scene.empty(); }
   // Sees the keys before the player does. True while his hands are tied.
   bool keys(const Input &in) {
+    if(cur==TAXI){
+      yellow.accept|=in.hit[K_OK];yellow.pass|=in.hit[K_X];yellow.horn|=in.hit[K_HORN];yellow.off|=in.hit[K_ACT];
+    }
     if (awake < 0) awake = 0;
-    if (in.hit[K_ACT]) gKeys.act = true;
+    if (in.hit[K_ACT] && cur!=TAXI) gKeys.act = true;
     if (in.hit[K_T]) gKeys.retry = true;
     if (in.hit[K_OK] || in.hit[K_OLLIE] || in.hit[K_ENTER]) gKeys.ok = true;
     if (talking() || places.busy() || own) return true;
@@ -66683,11 +68673,13 @@ struct Missions {
     cnt = save.cnt;
     std::copy(save.num, save.num + 8, num);
     act[0].on = false;
-    W.stream(save.p, {0, 0, 0}, true);
-    player.toFoot(save.p, save.yaw);
+    vec3 p = keepInPlayableCity(save.p, 4.f);
+    W.stream(p, {0, 0, 0}, true);
+    if (p.x != save.p.x || p.z != save.p.z) p = Player::freeNear(p, std::max(save.p.y, terrainY(p.x, p.z)) + 2.f);
+    player.toFoot(p, save.yaw);
     for (auto &c : cars.v)
-      if (c.on && len2(c.p - save.p) < 100) cars.remove(c.id);
-    if (Vehicle *c = need(save.slot, save.kind, save.p + vec3{0, .3f, 0}, save.yaw, save.col)) {
+      if (c.on && len2(c.p - p) < 100) cars.remove(c.id);
+    if (Vehicle *c = need(save.slot, save.kind, p + vec3{0, .3f, 0}, save.yaw, save.col)) {
       c->health = save.health;
       player.enter(c->id);
     }
@@ -66695,6 +68687,7 @@ struct Missions {
     hero.heat = save.heat;
   }
   void begin(int m, bool place, bool again = false) {
+    autoTutorial=false;
     if (!place || save.m != m) save.m = -1;
     rerun = again;
     auto go_ = [this, m] {
@@ -66706,7 +68699,9 @@ struct Missions {
       cnt = 0;
       failed = -1;
       for (auto &n : num) n = 0;
-      for (int i = 1; i < 8; i++) act[i].on = false;
+      for(auto &a:act) a=CastMember();
+      host[m].on=false; // active mission now owns the same contact
+      lostCastJob=-1;
       for (auto &c : car) c = Slot();
       race = Race();
       for (auto &d : drv) d = Driver();
@@ -66751,18 +68746,21 @@ struct Missions {
     return i;
   }  // one of Lott's Boot Boys, on guard until roused
   void clean() {
+    if(cur==TAXI)endTaxiActor();
+    releaseFares();
+    for(auto &a:act) {a.seatedIn=-1;a.seatGen=0;a.approaching=false;}
     police.callOff();
     goons.clear();
     for (auto &s : car) {
       if (s.i >= 0 && cars.v[s.i].on && cars.v[s.i].gen == s.gen) {
         Vehicle &c = cars.v[s.i];
         c.mission = false;
-        if (c.driver > 0) {
-          c.driver = DR_NONE;
-          c.in = VehCtl();
-          c.in.brk = 1;
-        }
-        if (len(c.p - hero.p) > 130) cars.remove(s.i);
+        const bool absent=len(c.p-hero.p)>130 && ::unseen(c.p,75);
+        if(!absent){
+          // A terminated script may own several visible cars. Release the actual occupants at a safe stop.
+          if(c.driver>DR_PLAYER && !c.driverDisabled() && !c.wrecked) c.pendingDoorExit=true;
+          for(int seat=1;seat<4;++seat) if(c.wornSeat[seat]>=0)c.releaseSeats|=1u<<seat;
+        } else cars.remove(s.i);
       }
       s = Slot();
     }
@@ -66844,6 +68842,20 @@ struct Missions {
         if (l >= 0) g[i] = gMap.at(l, s) + vec3{0, .5f, 0};
       }
   }
+  void racePeople(int named) {
+    for(int i=1;i<=3;i++) if(auto *v=veh(i)) {
+      auto &a=act[i==1?named:i+2];
+      if(!a.on && a.seatedIn<0) {
+        auto q=doorFoot(*v,0);a.put(i==1?C_CHIP:C_FARE,q-v->fwd()*.95f,v->yaw(),v->gen);
+        if(i!=1)a.look=stockDriverLook(v->gen,DR_RACER);
+      }
+      if(a.on) a.board(*v,0,2.1f);
+    }
+  }
+  bool racersReady(int named) {for(int i=1;i<=3;++i) {
+    auto *c=veh(i);auto &a=act[i==1?named:i+2];
+    if(!c || a.on || a.seatedIn!=c->id || a.seatGen!=c->gen || gTime<c->boardingUntil) return false;
+  }return true;}
   void raceFoe(int slot, float top) {
     Race::Foe f;
     f.slot = slot;
@@ -66985,10 +68997,27 @@ struct Missions {
   std::string where;
   void script(float dt);
   void side(float dt);
+  void resolveCastLoss(){
+  // Resolve before any cutscene, destination or reward callback changes the stage.
+  if(lostCastJob>=0) {
+    const int job=lostCastJob;lostCastJob=-1;
+    if(cur==job){if(job==TAXI)quit("FARE LOST");else fail("Your contact is down. The job is off.");}
+  }
+  }
   void offers(float dt);
   void idle(float dt);
   void sideBegin(int kind, int n = 0);
+  void releaseFares() {
+    for(auto &a:act) if(a.seatedIn>=0 && a.seatedIn<VEH_MAX && a.seat>0) {
+      auto &c=cars.v[a.seatedIn];
+      if(c.on && c.gen==a.seatGen && c.wornSeat[a.seat]>=0){
+        c.releaseSeats|=1u<<a.seat;
+      }
+      a.seatedIn=-1;
+    }
+  }
   void quit(const std::string &why) {
+    releaseFares();
     clean();
     cur = -1;
     restT = 2;
@@ -66996,7 +69025,7 @@ struct Missions {
     shift = 0;
     streak = 0;
   }
-  vec3 kerb(vec3 c, float r0, float r1);
+  void endTaxiActor();
   void taxi(float dt);
   void vigil(float dt);
   void street(float dt);
@@ -67134,6 +69163,87 @@ struct Missions {
   }
 };
 static Missions missions;
+static CastMember* sceneCast(int key){
+  if(key<0 || key>=8+DEF_N)return nullptr;
+  return key<8? &missions.act[key] : &missions.host[key-8];
+}
+static bool scriptedDoor(const Vehicle &c,int q){
+  for(const auto &a:missions.act)if(a.hp>0 && a.seat==q && a.doorCar==c.id && a.doorGen==c.gen && gTime>=a.doorFrom && gTime<a.doorUntil)return true;
+  return false;
+}
+static float sceneCastRay(vec3 o,vec3 d,float nearest,SceneCastHit &out) {
+  static Snap frame;frame.t=gTime;
+  const auto *line=gDash.line.empty()?nullptr:&gDash.line.front().who;
+  for(int key=0;key<8+DEF_N;++key) {
+    auto &a=*sceneCast(key);
+    if(a.hp<=0 || a.who==C_DEX)continue;
+    bool door=a.doorCar>=0 && a.doorCar<VEH_MAX && gTime>=a.doorFrom && gTime<a.doorUntil;
+    if(!door && (!a.on || a.seatedIn>=0))continue;
+    vec3 center=door?cars.v[a.doorCar].p:a.p;
+    const float r=door?cars.v[a.doorCar].s().half.x+2.6f:2.5f;
+    center.y+=.8f;vec3 delta=center-o-d*clampf(dot(center-o,d),0.f,nearest);
+    if(dot(delta,delta)>r*r)continue;
+    Skel p;vec3 h;int foot=-1;bool into=false;
+    if(door){
+      auto &c=cars.v[a.doorCar];if(!c.on||c.gen!=a.doorGen||!currentDoorHead(c,a.seat,h,foot,into,&p))continue;
+    }else{
+      NpcS n;n.id=int16_t(900+a.who);n.p=a.p;n.yaw=a.yaw;n.phase=a.ph;n.speed=a.sp;
+      a.liveNoisePose(n); // rendered pose and character hit volume agree during a reaction
+      n.talk=line && *line==CAST_NAME[a.who]?1.f:0.f;
+      p=a.walkingPose(n,frame);
+    }
+    bool head=false;float t=Player::bodyModelRay(p,clampf(a.look.scale,.75f,1.3f),o,d,nearest,head);
+    if(t<nearest){nearest=t;out.key=key;out.car=door?a.doorCar:-1;out.seat=door?a.seat:-1;out.head=head;out.ingress=into;out.pose=p;}
+  }
+  return nearest;
+}
+static void sceneCastDefeat(CastMember &a,int key) {
+  a.hp=0;a.defeatedAt=gTime;a.on=a.approaching=a.vanish=false;a.seatedIn=-1;
+  a.seatGen=0;a.doorCar=-1;a.doorUntil=gTime;
+  if(key>=0 && key<8 && missions.cur>=0)missions.lostCastJob=missions.cur;
+}
+static void sceneCastImpact(const SceneCastHit &hit,float dmg,vec3 at,vec3 dir) {
+  auto *a=sceneCast(hit.key);if(!a || a->hp<=0)return;
+  const float hpBefore=a->hp;
+  a->hp=hit.head?0.f:std::max(0.f,a->hp-dmg);
+  fx.bloodHit(at,dir,hpBefore-a->hp);
+  vec3 v{};bool seatOwnsFall=false;
+  if(hit.car>=0){
+    auto &c=cars.v[hit.car];v=c.v;
+    if(hit.ingress && hit.seat>0)c.passengerDamage[hit.seat]=std::max(0.f,.68f-a->hp);
+    if(a->hp<=0 && hit.ingress && supportedCabinPose(c,hit.pose)) {
+      // The hips are already supported by this seat. Finish the last part of the transfer, then
+      // settle inside the vehicle instead of dropping the same person through its floor.
+      seatOwnsFall=true;c.settlingSeats|=uint16_t(1u<<hit.seat);c.seatFallAt[hit.seat]=a->doorUntil;
+      if(hit.seat>0){c.passengerDown|=uint16_t(1u<<hit.seat);c.passengerDamage[hit.seat]=.68f;}
+      else if(c.driver>DR_PLAYER){c.driverStartDuck=c.displayedDuck(gTime);c.driverHp=0;c.lane=-1;c.mode=VM_SIM;c.in=VehCtl();}
+    }else if(a->hp<=0){
+      interruptDoor(c,hit.seat);
+      // A rag already represents this interrupted crossing. Don't pose a second body inside.
+      if(hit.seat<4)c.wornSeat[hit.seat]=-2;
+      c.clearedSeats|=1u<<hit.seat;
+      if(hit.ingress && hit.seat==0 && c.driver>DR_PLAYER){c.driver=DR_NONE;c.engine=false;c.mode=VM_SIM;}
+    }
+  }
+  if(a->hp<=0){
+    if(!seatOwnsFall)life.eject(hit.pose.j[J_PELVIS],a->yaw,a->look,&hit.pose,v+dir*.6f,hit.car,true);
+    sceneCastDefeat(*a,hit.key);
+  }
+  gEvents.push(EV_PED_HIT,at,6,PED_CAST,DR_PLAYER);noiseAt(SX_PUNCH,at,.5f,.8f);
+}
+static void sceneCastSeatImpact(Vehicle &c,int seat,bool head,float dmg) {
+  for(int k=0;k<8;++k){auto &a=missions.act[k];
+    if(a.hp<=0 || a.seatedIn!=c.id || a.seatGen!=c.gen || a.seat!=seat)continue;
+    a.hp=head?0.f:std::max(0.f,a.hp-dmg);
+    if((seat>0 && (c.passengerDown&(1u<<seat))) || (!seat && c.driverDisabled()))a.hp=0;
+    if(a.hp<=0){
+      if(seat>0)c.passengerDown|=uint16_t(1u<<seat);else if(c.driver>DR_PLAYER)c.driverHp=0;
+      sceneCastDefeat(a,k);
+    }
+    return; // the regular car hit already emitted the one incident
+  }
+}
+static bool passengerFarePending();  // the unsolicited tutorial call can wait until the current fare is over
 static bool gStory = true;  // gStory: the first call comes by itself
 // ---- the twelve jobs, stage by stage ----
 // Each case runs every tick while its stage lasts; `fresh` is true on the first one.
@@ -67427,7 +69537,8 @@ void Missions::script(float dt) {
         grid();
       } else if (st == 1) {
         grid();
-        if (atWheel(0, "Get on the blue motorcycle")) {
+        racePeople(1);
+        if (atWheel(0, "Get on the blue motorcycle") && racersReady(1)) {
           raceStart(RUN_BIKES, 1, 12);
           for (int i = 1; i < 4; i++) raceFoe(i, 23.f + i);
           act[1].on = false;
@@ -67652,7 +69763,9 @@ void Missions::script(float dt) {
       const vec3 door = AT_OFFICE + vec3{4.4f, .2f, 0};
       auto seats = [this] {
         Vehicle *c = mine();
-        return c && c->s().seats >= 4 && c->kind != VK_BUS;
+        if(!c || c->s().seats<4 || c->kind==VK_BUS) return false;
+        for(int i=0;i<3;i++) if(act[i].seatedIn>=0 && (act[i].seatedIn!=c->id || act[i].seatGen!=c->gen)) return false;
+        return true;
       };
       if (st == 0) {
         if (fresh) {
@@ -67674,18 +69787,17 @@ void Missions::script(float dt) {
         }
         goal(DEF[7].at + vec3{-11, 0, 0}, "Pull up next to the ladies", 2.4f);
         if (near2(DEF[7].at, hero.p, 14) && len(hero.v) < 1.5f) {
-          for (int i = 0; i < 3; i++) act[i].walk(hero.p + mine()->right() * 1.6f, 1.5f, true);
+          for (int i=0;i<3;i++) act[i].board(*mine(),i+1,1.8f);
           next();
         }
       } else if (st == 2) {
         noGoal("Hold still while they get in");
         bool in = true;
         for (int i = 0; i < 3; i++) {
-          if (act[i].on && near2(act[i].p, hero.p, 2.6f)) act[i].on = false;
+          if(act[i].on && mine()) act[i].board(*mine(),i+1,1.8f);
           in &= !act[i].on;
         }
-        if (in || t > 9) {
-          for (int i = 0; i < 3; i++) act[i].on = false;
+        if (in && mine() && gTime>=mine()->boardingUntil) {
           snd.play(SX_DOOR);
           say(C_FAY, "Oh, it smells new! Bea, it smells NEW.");
           say(C_BEA, "Drive normally, dear. Like someone with nothing in particular in mind.");
@@ -67703,7 +69815,7 @@ void Missions::script(float dt) {
       } else if (st == 4) {
         if (fresh) {
           for (int i = 0; i < 3; i++) {
-            act[i].put(C_BEA + i, hero.p + mine_right() * (1.7f + .1f * i) + vec3{0, .5f, (i - 1) * 1.1f}, 0);
+            if(mine()) act[i].alight(*mine(),i+1);
             act[i].walk(door + vec3{0, 0, (i - 1) * .9f}, 1.6f, true);
           }
           say(C_BEA, "Two minutes, dear. Keep it running.");
@@ -67716,7 +69828,7 @@ void Missions::script(float dt) {
           snd.play(SX_BELL, 1, 0, .75f);
           for (int i = 0; i < 3; i++) {
             act[i].put(C_BEA + i, door + vec3{0, .3f, (i - 1) * .9f}, PI);
-            act[i].walk(hero.p + vec3{0, 0, (i - 1) * .5f}, 3.2f, true);
+            if(mine()) act[i].board(*mine(),i+1,3.2f);
           }
           say(C_FAY, "GO GO GO! I've always wanted to say that!");
           next();
@@ -67725,14 +69837,10 @@ void Missions::script(float dt) {
         noGoal("They're coming out!");
         bool in = true;
         for (int i = 0; i < 3; i++) {
-          if (act[i].on && near2(act[i].p, hero.p, 2.8f)) {
-            act[i].on = false;
-            snd.play(SX_DOOR);
-          }
+          if(act[i].on && mine()) act[i].board(*mine(),i+1,3.2f);
           in &= !act[i].on;
         }
-        if (in || t > 9) {
-          for (int i = 0; i < 3; i++) act[i].on = false;
+        if (in && mine() && gTime>=mine()->boardingUntil) {
           next();
         }
       } else if (st == 6) {
@@ -67768,7 +69876,7 @@ void Missions::script(float dt) {
         }
         goal(AT_BINGO, "Bring the ladies to bingo on 10th Av and 51st St", 3);
         if (at(AT_BINGO, 5.5f) && len(hero.v) < 1.5f) {
-          for (int i = 0; i < 3; i++) act[i].put(C_BEA + i, hero.p + mine_right() * (2.1f + .5f * (i & 1)) + vec3{0, .5f, (i - 1) * 1.3f}, PI);
+          for (int i=0;i<3;i++) if(mine()) act[i].alight(*mine(),i+1);
           talk(0,
                {{C_BEA, "Eleven minutes early. You're a very gentle getaway, dear."},
                 {C_DOT, "I only prayed twice."},
@@ -67812,6 +69920,7 @@ void Missions::script(float dt) {
       } else if (st == 2) {
         if (fresh) say(C_CHIP, "Coin One to base. Nine tons of laundry money, rolling. Nobody EVER robs a coin van. Over.");
         Vehicle *c = veh(0);
+        if(c && !c->wrecked && c->driverDisabled()){next(3);return;} // the van is the job; no second Chip at its door
         if (!c || c->wrecked) {
           fail("Nine tons of quarters, all over the avenue. Every kid in Midtown says thank you.");
           return;
@@ -67861,6 +69970,7 @@ void Missions::script(float dt) {
           c->driver = DR_NONE;
           c->mode = VM_SIM;
           act[1].put(C_CHIP, c->at({c->s().door.x, .4f, c->s().door.z - .8f}), c->yaw());
+          act[1].alight(*c,0);
           act[1].walk(c->p + c->right() * -30.f + vec3{0, .5f, 0}, 4.4f, true);
           say(C_CHIP, "TAKE it! They pay me seven-fifty an hour! TAKE IT!");
           next();
@@ -67931,7 +70041,8 @@ void Missions::script(float dt) {
         grid();
       } else if (st == 1) {
         grid();
-        if (atWheel(0, "Get in the blue Vesper GT")) {
+        racePeople(0);
+        if (atWheel(0, "Get in the blue Vesper GT") && racersReady(0)) {
           raceStart(RUN_CARS, 1, 12);
           for (int i = 1; i < 4; i++) raceFoe(i, 21.f + i);
           act[0].on = false;
@@ -68266,33 +70377,15 @@ static const struct {
 static const int LIST_N = 8;
 static const vec3 LAP_AT{-1771, 27, 694};
 
-// A free place to stand on a pavement between r0 and r1 metres away.
-vec3 Missions::kerb(vec3 c, float r0, float r1) {
-  static std::vector<int> ln;
-  gMap.around(c, r1, ln);
-  for (int tr = 0; tr < 60 && !ln.empty(); tr++) {
-    const Lane &l = gMap.lane[ln[r.i((int)ln.size())]];
-    if (l.link || l.len < 40) continue;
-    vec3 d, p = gMap.at((int)(&l - &gMap.lane[0]), r.r(14, l.len - 14), &d);
-    float D = len(flat(p - c));
-    if (D < r0 || D > r1 || p.y > c.y + 25 || !Driver::loaded(p)) continue;
-    vec3 sd{-d.z, 0, d.x};
-    for (float o = 1.5f; o < 10; o += .5f) {
-      vec3 q = p + sd * o;
-      float g = W.ground(q.x, q.z, p.y + .5f).y;
-      if (g > p.y + .08f && g < p.y + .4f) {
-        q += sd * .7f;
-        q.y = g;
-        if (Player::roomAt(q)) return q;
-        break;
-      }
-    }
-  }
-  return {0, -1e6f, 0};
-}
 void Missions::sideBegin(int kind, int n) {
+  if(kind==TAXI){
+    Vehicle*c=mine();
+    if((cur>=0 && !(cur==0 && autoTutorial)) || talking() || own || places.busy() ||
+       hero.dead || hero.busted || hero.stars()>0 || !police.calls.empty() || !YellowShift::wheel(c) || !YellowShift::vacant(*c))return;
+  }
   clean();
   cur = kind;
+  if(kind==TAXI){auto*c=mine();yellow=YellowShift();yellow.cab=c->id;yellow.gen=c->gen;yellow.originalRoof=bool(c->lights&VL_TAXI);autoTutorial=false;}
   story = false;
   st = 0;
   t = total = 0;
@@ -68301,142 +70394,13 @@ void Missions::sideBegin(int kind, int n) {
   shift = 0;
   streak = 0;
   for (auto &q : num) q = 0;
-  for (auto &a : act) a.on = false;
+  for(auto &a:act)a=CastMember();
+  lostCastJob=-1;
   race = Race();
   for (auto &d : drv) d = Driver();
 }
 
-void Missions::taxi(float dt) {
-  static const char *chat[] = {"Take the scenic route. No, the OTHER scenic route.",
-                               "Is it always this fast, or am I having a stroke?",
-                               "I'm late for my own surprise party.",
-                               "You're not Murray. Murray sings.",
-                               "My ex lives there. Wait in front. Honk a lot.",
-                               "I once met a man who found a parking space on 43rd. He was radiant.",
-                               "Do you take buttons?",
-                               "Don't talk to me. OK, talk to me.",
-                               "I have a parrot in this bag. Don't brake.",
-                               "If you hit the pothole on Sixth, I can see my old apartment.",
-                               "Follow that... never mind. It turned.",
-                               "I'm a critic. Of taxis."};
-  Vehicle *c = mine();
-  if (!c || c->kind != VK_CAB || c->wrecked) {
-    if ((num[7] += dt) > 6) {
-      quit("END OF SHIFT");
-      return;
-    }
-    noGoal("Get back in a cab, or the shift is over");
-    return;
-  }
-  num[7] = 0;
-  nurse(.6f);
-  if (gKeys.act && t > .5f) {
-    gKeys.act = false;
-    quit("END OF SHIFT");
-    return;
-  }
-  gDash.countName = "FARES";
-  gDash.count = streak;
-  gDash.countMax = 0;
-  CastMember &a = act[0];
-  c->lights = st == 0 ? c->lights | VL_TAXI : c->lights & ~VL_TAXI;
-  if (st == 0) {  // of eight people at the kerb the one he gets to with the shortest drive: streets are one way
-    if (total < dt * 1.5f) gDash.say("ON DUTY", "Nobody in this town ever tickets a cab", 0xffc020, 3);
-    if (fresh || (!a.on && fmodf(t, 1) < dt)) {
-      vec3 p{0, -1e6f, 0};
-      float way = 1e9f;
-      for (int k = 0; k < 8; k++) {
-        const vec3 q = kerb(hero.p, 45, 125);
-        if (q.y < -1e5f) continue;
-        float l = 0;
-        const auto w = gMap.route(hero.p, q, c->fwd());
-        for (size_t i = 1; i < w.size(); i++) l += len(w[i] - w[i - 1]);
-        if (l < way) {
-          way = l;
-          p = q;
-        }
-      }
-      if (p.y > -1e5f) {
-        a.put(C_FARE, p, 0, r.next());
-        a.face = atan2f(hero.p.z - p.z, hero.p.x - p.x);
-      }
-    }
-    if (!a.on) {
-      noGoal("Looking for a fare... keep driving");
-      return;
-    }
-    float d = len(flat(a.p - hero.p));
-    if (d > 260) {
-      a.on = false;
-      return;
-    }
-    goal(a.home, "Pick up the fare. E: end the shift", 2);
-    if (d < 9 && len(hero.v) < 1.2f) {
-      a.walk(c->at({-.4f, 0, c->local(a.p).z > 0 ? 1.5f : -1.5f}), 2.4f);
-      if (d < 2.6f) {
-        a.on = false;
-        snd.play(SX_DOOR);
-        next();
-      }
-    }
-  } else {
-    if (fresh) {
-      const Lane *l = nullptr;
-      for (int k = 0; k < 200; k++) {
-        const Lane &q = gMap.lane[r.i((int)gMap.lane.size())];
-        vec3 p = q.p[q.p.size() / 2];
-        float d = len(flat(p - hero.p));
-        bool nj = p.x < -900, here = hero.p.x < -900;
-        if (q.link || q.len < 40 || d < 260 || d > 800 || nj != here || (p.x > -900 && p.x < -450)) continue;
-        l = &q;
-        mark[0] = p;
-        break;
-      }
-      if (!l) mark[0] = gMap.node[r.i((int)gMap.node.size())].p;
-      mark[0].y += .5f;
-      where = std::string(gMap.nameAt(mark[0])) + ", " + DS_NAME[districtAt(mark[0])];
-      const float d = len(flat(mark[0] - hero.p));
-      float way = 0;
-      const auto w = gMap.route(hero.p, mark[0], c->fwd());
-      for (size_t i = 1; i < w.size(); i++) way += len(w[i] - w[i - 1]);
-      num[0] = std::max(d * 1.25f, way) / 7 + 40;
-      num[1] = 8 + d * .045f;
-      num[2] = c->health;
-      gDash.talk("FARE", where + ". " + chat[r.i(12)]);
-    }
-    num[0] -= dt;
-    gDash.timer = std::max(0.f, num[0]);
-    goal(mark[0], "Drive to " + where, 3);
-    if (num[2] - c->health > .06f) {
-      num[2] = c->health;
-      num[1] *= .85f;
-      static const char *ow[] = {"HEY! My spine!", "That was a mailbox! With MAIL in it!", "I'm deducting that!"};
-      gDash.talk("FARE", ow[r.i(3)]);
-    }
-    if (num[0] <= 0) {
-      gDash.talk("FARE", "I could have WALKED. I'm getting out. Here's nothing.");
-      a.put(C_FARE, hero.p + c->right() * 2 + vec3{0, .4f, 0}, c->yaw(), 1);
-      a.walk(a.p + c->right() * 14, 1.6f, true);
-      streak = 0;
-      next(2);
-      return;
-    }
-    if (st == 1 && at(mark[0], 7) && len(hero.v) < 1.2f) {
-      streak++;
-      long d = (long)(num[1] * (1 + .15f * std::min(streak, 10)) + num[0] * .6f);
-      shift += d;
-      places.pay(d, streak > 1 ? fmt("%d fares in a row", streak).c_str() : "Keep the change");
-      a.put(C_FARE, hero.p + c->right() * 2.1f + vec3{0, .4f, 0}, c->yaw(), r.next());
-      a.walk(a.p + c->right() * 16, 1.6f, true);
-      snd.play(SX_DOOR);
-      next(2);
-    }
-    if (st == 2 && t > 3) {
-      a.on = false;
-      next(0);
-    }
-  }
-}
+#include "windows/yellow_shift.inc"
 
 void Missions::vigil(float dt) {
   static const char *who[] = {"A man who microwaves fish at the office",
@@ -68511,7 +70475,7 @@ void Missions::vigil(float dt) {
       places.pay(d, fmt("Suspect %d stopped", streak).c_str());
       q->in = VehCtl();
       q->in.brk = 1;
-      q->driver = DR_NONE;
+      if(!q->wrecked && !q->driverDisabled()) q->pendingDoorExit=true;
       q->mission = false;
       hero.heat = 0;
       next(2);
@@ -68737,6 +70701,11 @@ void Missions::offers(float dt) {
       continue;
     }
     const Def &d = DEF[m];
+    if(host[m].hp<=0) {
+      // Return the mission giver on a later visit, never instantly beside their duplicate.
+      if(gTime-host[m].defeatedAt<8.f || len(flat(d.at-hero.p))<55)continue;
+      host[m]=CastMember();
+    }
     if (m && !(told >> m & 1)) {
       if (callT <= 0 && restT <= 0 && gDash.line.empty()) {
         told |= 1u << m;
@@ -68761,13 +70730,13 @@ void Missions::offers(float dt) {
       }
     } else {
       if (!host[m].on) host[m].put(d.who, d.at, d.yaw);
-      host[m].step(dt);
+      host[m].step(dt,true);
       vec3 w = hero.p - host[m].p;
       if (D < 9) host[m].face = atan2f(w.z, w.x);
       beacons.add(host[m].p + yawDir(d.yaw) * 1.5f, .9f, 0xffc030);
     }
     bool free_ = hero.mode == PM_FOOT || (hero.mode == PM_BOARD && sk8.st == SK_GROUND) || hero.riding();
-    vec3 spot = d.phone ? p : p + yawDir(d.yaw) * 1.5f;
+    vec3 spot = d.phone ? p : host[m].p + yawDir(d.yaw) * 1.5f;
     if (!free_ || restT > 0) continue;
     if (near2(spot, hero.p, hero.riding() ? 5.f : 1.7f) && len(hero.v) < (hero.riding() ? 1.5f : 6.f)) {
       if (d.phone && m) {
@@ -68785,11 +70754,18 @@ void Missions::offers(float dt) {
   }
 }
 void Missions::idle(float dt) {
+  // A driver deliberately taking a shift owns E, not a simultaneous nearby phone or the unsolicited tutorial.
+  auto*yellowCab=mine();
+  if(YellowShift::wheel(yellowCab) && !places.busy() && !talking() && !own && !hero.dead && !hero.busted){
+    const bool reported=!police.calls.empty(),clear=hero.stars()==0 && !reported, vacant=YellowShift::vacant(*yellowCab);
+    gDash.hint(reported?"Taxi dispatch: a witness report is coming in":!clear?"Taxi dispatch: lose the wanted stars first":!vacant?"Taxi dispatch: wait for a vacant cab":"E: go on duty as a taxi driver",.2f);
+    if(gKeys.act){gKeys.act=false;if(clear && vacant)sideBegin(TAXI);return;}
+  }
   offers(dt);
   if (cur >= 0) return;
-  if (gStory && awake > 2.2f && !(done & 1) && !(told & 1)) {
+  if (gStory && !YellowShift::wheel(yellowCab) && host[0].hp>0 && !passengerFarePending() && awake > 2.2f && !(done & 1) && !(told & 1)) {
     told |= 1;
-    begin(0, false);
+    begin(0, false);autoTutorial=true;
     return;
   }
   yard();
@@ -68848,12 +70824,12 @@ void Missions::idle(float dt) {
       sideBegin(TRICKS, i);
       return;
     }
-  if (c && (c->kind == VK_CAB || c->kind == VK_POLICE) && !c->wrecked && restT <= 0) {
+  if (c && c->kind == VK_POLICE && !c->wrecked && restT <= 0) {
     giftT = giftT < 0 ? 0 : giftT + dt;
-    if (giftT < 7) gDash.hint(c->kind == VK_CAB ? "E: start a taxi shift" : "E: answer police calls", .2f);
+    if (giftT < 7) gDash.hint("E: answer police calls", .2f);
     if (gKeys.act) {
       gKeys.act = false;
-      sideBegin(c->kind == VK_CAB ? TAXI : VIGIL);
+      sideBegin(VIGIL);
       if (cur == VIGIL) level = 0;
       return;
     }
@@ -68862,6 +70838,7 @@ void Missions::idle(float dt) {
 }
 
 void Missions::step(float dt) {
+  resolveCastLoss();
   beacons.list.clear();
   if (awake >= 0) awake += dt;
   restT = std::max(0.f, restT - dt);
@@ -68928,14 +70905,24 @@ void Missions::step(float dt) {
       begin(failed, true, true);
     }
   }
-  police.cap = cur < 0 ? 5.f : 0.f;
+  police.cap = cur < 0 || cur==TAXI ? 5.f : 0.f;
   police.grip = 1;
   traffic.ease = cur == STREET ? .2f : cur == TAXI || cur == VIGIL ? .45f : 1.f;
   fresh = enter;
   enter = false;
   pull = -1;
   if (cur >= 0) gDash.clearJob();
-  if (cur >= 0 && cur < DEF_N)
+  if(cur==0 && autoTutorial && YellowShift::wheel(mine()) && !talking() && !places.busy() && !own){
+    // Leave an explicit story alone. The incidental introductory call is still available at the block.
+    enter=fresh;police.cap=5;noGoal("");
+    const bool reported=!police.calls.empty(),ok=hero.stars()==0 && !reported && YellowShift::vacant(*mine());
+    gDash.hint(ok?"E: go on duty as a taxi driver":reported?"Taxi dispatch: a witness report is coming in":"Taxi dispatch: cab must be vacant and not wanted",.2f);
+    if(gKeys.act && ok){gKeys.act=false;sideBegin(TAXI);}
+  } else if (cur==0 && autoTutorial && passengerFarePending()) {
+    // Suspend only the unsolicited, untimed starter lesson. Preserve its stage and fresh-entry flag.
+    // After a local drop it continues; leaving the block takes the ordinary return-to-giver path.
+    enter=fresh;
+  } else if (cur >= 0 && cur < DEF_N)
     script(dt);
   else if (cur >= TAXI)
     side(dt);
@@ -68993,6 +70980,8 @@ enum Icon {
   IC_FIST,
   IC_BAT,
   IC_SMG,
+  IC_RIFLE,
+  IC_RPG,
   IC_HEART,
   IC_RADIO,
   IC_SUN,
@@ -69455,6 +71444,17 @@ struct Ink {
         p.fill(W_, 2, 40, 6, 26);
         p.fill(K, 22, 63, 40, 3);
         break;
+      case IC_RIFLE:
+        p.poly(W_, {{2,37},{12,54},{25,62},{66,65},{73,60},{94,60},{94,51},{65,49},{46,46},{43,29},{32,31},{33,46},{24,44},{12,35},{4,31}});
+        p.fill(W_,31,65,21,5); p.fill(W_,32,64,4,10); p.fill(W_,48,63,4,10);
+        bar(54,58,60,54,3,K); bar(62,58,68,54,3,K);
+        break;
+      case IC_RPG:
+        p.poly(W_, {{2,64},{10,70},{18,65},{57,64},{64,68},{75,67},{92,56},{95,51},{78,44},{64,43},{59,48},{17,49},{10,45},{2,49}});
+        p.poly(W_, {{29,52},{40,52},{37,31},{26,33}});
+        p.poly(W_, {{45,50},{56,50},{60,39},{48,37}});
+        p.fill(K,15,51,3,13); p.fill(K,57,51,4,11);
+        break;
       case IC_HEART:
         p.disc(W_, 29, 62, 23);
         p.disc(W_, 67, 62, 23);
@@ -69846,8 +71846,830 @@ static Ink ink;
 //      top to bottom or bottom to top, so nothing lands on anything else.
 // ============================================================================
 
+// A street cab is always a Traffic::Agent with an NPC at the wheel, never a player car.
+// A fare owns a reservation, not the vehicle slot. The passenger pays once, only on safe drop-off.
+struct CabRide {
+  enum Phase { OFF, SEARCH, PICKUP, METER, RIDE, BOARDING } phase = OFF;
+  struct Stop { int id = -1; float s = 0, walk = 0; vec3 curb{}; };
+  struct Approach {
+    Stop to;
+    std::vector<int> next;
+    std::vector<float> dist;  // distance from START of each directed lane to the front axle stop
+    float left(int lane, float s) const {
+      return lane < 0 || lane >= (int)dist.size() || dist[lane] >= Traffic::INF ? Traffic::INF : dist[lane] - s;
+    }
+  };
+  struct Place { const char *name; vec3 p; };
+  int agent = -1, choice = 0, fare = 0;
+  Stop pickup, dest;
+  bool stopRequested=false;
+  float boardingOdo=0;
+  uint32_t gen = 0;
+  float metres = 0, age = 0, retry = 0, refresh = 0, msgT = 0;
+  vec3 hailAt{}, boardingCurb{};
+  // Private to the passenger interaction: do not touch player.target, the driver's door, or drive control.
+  vec3 entryWay[5]{};
+  float entryDistances[5]{}, entryLength=0, entryWalk=0, entryYaw=0, entryFloor=0, rearSwing=0;
+  int entryCount=0;
+  Skel entryFrom{};
+  static constexpr float entryTime=1.86f;
+  bool movingIntoCab() const { return phase==BOARDING; }
+  bool ready = false;
+  int pickupLoop=-1,dispatchBirths=0;
+  float approachOdo=0,approachMetres=0;
+  // One hail can survive several allocations. A failed driver may not claim the same call again.
+  float totalWait=0, stalled=0, observedOdo=0;
+  std::vector<uint32_t> refused;
+  const char *lastDispatchReason="";
+  std::string message, destinationName;
+  bool pinWas=false; vec3 pinPoint{};
+  std::vector<std::vector<int>> incoming;
+  std::vector<Approach> pickupRoutes;
+  Approach quote;
+  static bool worldOK(vec3 p) {
+    return inPlayableCity(p, .8f);
+  }
+  static bool soundCar(const Vehicle &c) {
+    return c.on && c.kind == VK_CAB && c.driver == DR_CIVIL && c.mode == VM_RAIL && !c.stolen && !c.mission && !c.wrecked && !c.broken && c.burn <= 0 && c.health > .78f && !c.driverDisabled() && c.attackT <= 0;
+  }
+  static long price(float distance) { return 3L + (long)ceilf(std::max(0.f,distance) / 115.f); }
+  std::vector<Place> placesList() const {
+    std::vector<Place> a;
+    if (gDash.pinOn) {vec3 p=gDash.pin;p.y=terrainY(p.x,p.z);a.push_back({"Map pin (nearest curb)", p});}
+    a.push_back({"Times Square", {bwayX(150),0,150}});
+    a.push_back({"The Skate Block", {-28,0,0}});
+    a.push_back({"Grand Terminal", {avX(APARK),0,stZ(42)-32}});
+    a.push_back({"Central Park South", {(avX(A7)+avX(A6))*.5f,0,stZ(59)}});
+    a.push_back({"Hudson piers", {avX(A12),0,stZ(45)+23}});
+    a.push_back({"Palisade Heights, NJ", {NJ_AV[0],NJ_Y,-580}});
+    return a;
+  }
+  static bool allowed() {
+    return !hero.dead && !hero.busted && hero.stars()==0 && (missions.cur<0 || (missions.cur==0 && missions.autoTutorial)) && !missions.talking() && !places.busy() && !missions.own;
+  }
+  Traffic::Agent *get() const {
+    if (agent<0 || agent>=(int)traffic.ag.size()) return nullptr;
+    auto &a=traffic.ag[agent]; return a.on && a.gen==gen ? &a : nullptr;
+  }
+  static bool usable(const Traffic::Agent &a, bool empty) {
+    if (!a.on || a.kind!=VK_CAB || a.st!=Traffic::T_DRIVE || a.drv!=DR_CIVIL || a.limp || a.panic>0 || (empty && (!a.vacant || a.halt!=Traffic::H_NONE))) return false;
+    return a.car<0 || (a.car<VEH_MAX && traffic.slot[a.car]==a.gen && cars.v[a.car].gen==a.gen && soundCar(cars.v[a.car]));
+  }
+  static Stop point(int id,float s) {
+    const Lane &l=gMap.lane[id]; const Road &rd=gMap.road[l.road];
+    const auto &offsets = l.n0==rd.n0 ? rd.fwd : rd.back;
+    vec3 f,p=gMap.at(id,s-VEH[VK_CAB].axF,&f), rt=norm(vec3{-f.z,0,f.x});
+    return {id,s,0,p + rt*(rd.hw-offsets[l.idx]+1.5f)};
+  }
+  std::vector<Stop> stops(vec3 at,float radius) const {
+    std::vector<Stop> out; std::vector<int> lanes;
+    if (!worldOK(at)) return out;
+    gMap.around(at,radius+16,lanes);
+    for (int id:lanes) {
+      const auto &l=gMap.lane[id]; const Road &rd=gMap.road[l.road];
+      if (l.right>=0 || l.len<19 || rd.kind==RK_BRIDGE || traffic.geo[id].shut) continue;
+      float best=1e9f; Stop chosen;
+      for (size_t j=1;j<l.p.size();j++) {
+        vec3 a=l.p[j-1],e=l.p[j]-a; float t=sat(dot(at-a,e)/std::max(.001f,dot(e,e)));
+        Stop q=point(id,clampf(lerp(l.d[j-1],l.d[j],t)+VEH[VK_CAB].axF,8.f,l.len-7));
+        q.walk=len(at-q.curb);
+        if (!worldOK(q.curb) || fabsf(q.curb.y-at.y)>5.f || inRiver(q.curb.x) && q.curb.y < 0 || q.walk>=best || q.walk>radius) continue;
+        chosen=q; best=q.walk;
+      }
+      if (chosen.id>=0) out.push_back(chosen);
+    }
+    std::sort(out.begin(),out.end(),[](auto &a,auto &b){return a.walk < b.walk || (a.walk==b.walk && a.id<b.id);});
+    if (out.size()>6) out.resize(6);
+    return out;
+  }
+  Approach plan(Stop to) {
+    const int n=(int)gMap.lane.size();
+    if ((int)incoming.size()!=n) {
+      incoming.assign(n,{});
+      for (int i=0;i<n;i++) if (!traffic.geo[i].shut)
+        for (int j:gMap.lane[i].next) if (!traffic.geo[j].shut) incoming[j].push_back(i);
+    }
+    Approach p; p.to=to; p.next.assign(n,-1); p.dist.assign(n,Traffic::INF);
+    using Q=std::pair<float,int>; std::vector<Q> heap;
+    p.dist[to.id]=to.s; heap.push_back({-to.s,to.id});
+    while (!heap.empty()) {
+      std::pop_heap(heap.begin(),heap.end()); auto node=heap.back();heap.pop_back();
+      int j=node.second; float d=-node.first;
+      if (d>p.dist[j]) continue;
+      for (int i:incoming[j]) {
+        float v=d+gMap.lane[i].len;
+        if (v>=p.dist[i]) continue;
+        p.dist[i]=v; p.next[i]=j;heap.push_back({-v,i});std::push_heap(heap.begin(),heap.end());
+      }
+    }
+    return p;
+  }
+  static void hold(Traffic::Agent &a,Stop goal) {
+    a.halt=Traffic::H_FARE; a.haltLane=goal.id; a.haltS=goal.s; a.haltT=10000;
+    a.haltLat=.36f; a.latT=0; a.askLane=-1; a.back_=0; a.way=0;
+  }
+  // Every active traffic record is a spawned car, even before it acquires a near-physics slot.
+  // Route distance is measured from its axle, along one-way links (not through buildings).
+  struct Offer {int agent=-1,way=-1,loop=-1,merge=-1; Stop curb; float drive=Traffic::INF,cost=Traffic::INF;};
+  bool freeForHail(const Traffic::Agent &a) const {
+    if (!usable(a,false) || !a.vacant || a.back_>0 || a.plan[0]<0 || a.plan[0]>=(int)traffic.geo.size() ||
+        traffic.geo[a.plan[0]].shut || std::find(refused.begin(),refused.end(),a.gen)!=refused.end()) return false;
+    if (a.car>=0 && (a.car==hero.veh || a.car==player.target)) return false;
+    // We can immediately re-hail the just-discharged cab. Do not steal an ambient cab
+    // mid-job merely because its roof light is toggling during a passenger exchange.
+    if(a.halt!=Traffic::H_NONE && !(a.halt==Traffic::H_FARE && a.haltLane==a.plan[0] &&
+        a.v<.35f && fabsf(a.haltS-a.s)<1.5f && a.haltT<=2.6f)) return false;
+    // Waiting at the lights is not a disqualification. A car already pinned behind solid
+    // stationary debris is a poor assignment when another can actually reach the curb.
+    if (a.v<.4f && a.wait>15 && a.foe>=1000 && a.foe<1000+VEH_MAX) {
+      const auto &v=cars.v[a.foe-1000];
+      if(v.on && (v.wrecked || v.driverDisabled() || v.driver==DR_NONE) && len2(v.v)<.25f) return false;
+    }
+    return true;
+  }
+  Offer offer(int i,int way) const {
+    const auto &a=traffic.ag[i]; const auto &p=pickupRoutes[way]; const int id=a.plan[0];
+    Offer o;o.agent=i;o.way=way;o.curb=p.to;
+    float d=p.left(id,a.s); if(d>=Traffic::INF) return o;
+    const float brake=a.v<.35f?0.f:a.v*a.v/7.f+.7f;
+    if(id==p.to.id && d<brake) {
+      // Already at our elbow, or about to pass it. Find a stop a few steps farther down
+      // the same sidewalk instead of reversing, teleporting or summoning another cab.
+      float s=std::max(a.s+brake,p.to.s); bool adjusted=false;
+      if(s<=gMap.lane[id].len-7 && s-p.to.s<=14) {
+        Stop q=point(id,s); q.walk=len(q.curb-hailAt);vec3 safe;
+        if(q.walk<=38 && worldOK(q.curb) && fabsf(q.curb.y-hailAt.y)<=5 && landAt(q,safe)) {
+          o.curb=q;d=s-a.s;adjusted=true;
+        }
+      }
+      if(!adjusted) {
+        // The curb is behind us on a one-way street. We can still make a *legal* circuit.
+        // Leave this lane first, then use its shortest return path. Never try to reverse.
+        float best=Traffic::INF;
+        for(int nx:gMap.lane[id].next) if(p.dist[nx]<Traffic::INF && !traffic.geo[nx].shut) {
+          float via=gMap.lane[id].len-a.s+p.dist[nx];
+          if(via<best){best=via;o.loop=nx;}
+        }
+        if(o.loop<0) return o;
+        d=best;
+      }
+    } else if (d<0) return o;
+    // Combine actual road travel with the caller's short walk, not a crow-flight radius
+    // or an arbitrary maximum length. A waiting red light should not penalize a nearby cab.
+    o.drive=std::max(0.f,d);o.cost=o.drive+o.curb.walk;
+    return o;
+  }
+  // An empty cab one lane in from the curb can often pull over directly. Consider it
+  // alongside all other legal routes, then let normal traffic gap/collision rules decide.
+  Offer mergeOffer(int i,int way) const {
+    Offer o;o.agent=i;o.way=way;const auto &p=pickupRoutes[way];const auto &a=traffic.ag[i];
+    int to=p.to.id;const auto &l=gMap.lane[a.plan[0]];
+    if(l.link || l.right!=to || traffic.geo[to].shut) return o;
+    vec3 pos,f;float s=a.s;const auto &r=gMap.lane[to];
+    for(int k=0;k<2;k++){traffic.eval(to,clampf(s,0,r.len),pos,f);s+=dot(a.F-pos,f);}
+    const float d=p.to.s-s;
+    if(d<std::max(9.f,a.v*a.v/7.f+8) || fabsf(a.lat)>.9f) return o;
+    o.merge=to;o.curb=p.to;o.drive=d;o.cost=d+p.to.walk+3.4f;return o;
+  }
+  void assign(const Offer &o) {
+    auto &a=traffic.ag[o.agent];agent=o.agent;gen=a.gen;traffic.cabGen=gen;
+    traffic.cabNext=pickupRoutes[o.way].next;traffic.cabBeckoning=true;pickup=o.curb;
+    pickupLoop=o.loop>=0 ? a.plan[0] : -1;
+    hold(a,pickup);
+    if(pickupLoop>=0){traffic.cabNext[pickupLoop]=o.loop;a.halt=Traffic::H_NONE;a.haltLane=-1;}
+    traffic.extend(a,0);phase=PICKUP;age=0;ready=false;stalled=0;observedOdo=approachOdo=a.odo;approachMetres=o.drive;
+  }
+  static bool visibleBirth(vec3 ground) {
+    // Use the last real on-foot camera as well as traffic.put's ordinary visibility test:
+    // looking sideways/back over the shoulder must not reveal a yellow cab popping in.
+    if (!mcam.init) return false;
+    vec3 camDir=norm(mcam.oldAt-mcam.oldEye),q=ground+vec3{0,1.35f,0},d=q-mcam.oldEye;
+    const float L=len(d);if(L<30) return true;
+    return L<Traffic::GONE && dot(camDir,d)>.16f*L && W.clear(mcam.oldEye,q);
+  }
+  void search(bool allowSpawn) {
+    std::vector<Offer> ranked;
+    for(int i=0;i<(int)traffic.ag.size();i++) {
+      const auto &a=traffic.ag[i]; if(!freeForHail(a)) continue;
+      for(int j=0;j<(int)pickupRoutes.size();j++) {
+        Offer o=offer(i,j);if(o.cost<Traffic::INF)ranked.push_back(o);
+        o=mergeOffer(i,j);if(o.cost<Traffic::INF)ranked.push_back(o);
+      }
+    }
+    std::sort(ranked.begin(),ranked.end(),[](const Offer&a,const Offer&b){
+      if(a.cost!=b.cost)return a.cost<b.cost;if(a.drive!=b.drive)return a.drive<b.drive;
+      return a.agent!=b.agent?a.agent<b.agent:a.way<b.way;
+    });
+    for(const Offer &o:ranked) {
+      // change() only commits when the other lane has a safe physical gap. If blocked,
+      // try the next actual route or driver; it never places the car on top of traffic.
+      if(o.merge>=0 && !traffic.change(o.agent,o.merge,-2.f)) continue;
+      assign(o);return;
+    }
+    if(!allowSpawn || dispatchBirths>=3) return;
+    // No suitable real cab. Two distance bands: ordinarily approach from a nearby hidden
+    // lane; if all of those points are visible or obstructed, dispatch from farther away.
+    // put() enforces sight, lane headway and pool limits. Never spawn directly at the curb.
+    struct Spawn {float cost,s,d;int id,way;};std::vector<Spawn> opts;
+    for(int band=0;band<2;band++) {
+      opts.clear();
+      for(int j=0;j<(int)pickupRoutes.size();j++) {
+        const auto &p=pickupRoutes[j];
+        for(int id=0;id<(int)p.dist.size();id++) {
+          const auto &l=gMap.lane[id];
+          if(l.link || l.len<20 || traffic.geo[id].shut || p.dist[id]>=Traffic::INF) continue;
+          if(p.dist[id]-l.len > (band?720.f:230.f)) continue;
+          for(float u:{.24f,.52f,.78f}){
+            float s=l.len*u,d=p.left(id,s);
+            if(d<34 || (band?(d<=230 || d>720):d>230)) continue;
+            opts.push_back({d+p.to.walk,s,d,id,j});
+          }
+        }
+      }
+      std::sort(opts.begin(),opts.end(),[](const Spawn&a,const Spawn&b){
+        if(a.cost!=b.cost)return a.cost<b.cost;if(a.id!=b.id)return a.id<b.id;
+        return a.s!=b.s?a.s<b.s:a.way<b.way;
+      });
+      // Multiple curb candidates may share a lane and spawn position. Do not retry
+      // a known-obstructed spot or repeat expensive sight queries for the same point.
+      std::vector<std::array<float,3>> tried(gMap.lane.size(),std::array<float,3>{-1,-1,-1});
+      for(const auto &q:opts){
+        auto &slots=tried[q.id];if(std::find(slots.begin(),slots.end(),q.s)!=slots.end())continue;
+        for(auto &x:slots)if(x<0){x=q.s;break;}
+        vec3 p=gMap.at(q.id,q.s-VEH[VK_CAB].axF);
+        if(visibleBirth(p) || !traffic.put(q.id,q.s,false,VK_CAB)) continue;
+        for(int i=0;i<(int)traffic.ag.size();i++) if(traffic.ag[i].on && traffic.ag[i].gen==cars.gens) {
+          Offer o;o.agent=i;o.way=q.way;o.curb=pickupRoutes[q.way].to;o.drive=q.d;
+          assign(o);dispatchBirths++;traffic.sort();return;
+        }
+      }
+    }
+  }
+  void hail() {
+    if (!traffic.ready || hero.mode!=PM_FOOT || !player.ground || !allowed()) {gDash.hint("Hail on foot, in free roam, when the coast is clear.",3);return;}
+    auto curb=stops(hero.p,38);
+    curb.erase(std::remove_if(curb.begin(),curb.end(),[](const Stop &s){
+      vec3 foot;if(!landAt(s,foot))return true;
+      vec3 a=hero.p+vec3{0,1.15f,0},b=foot+vec3{0,1.15f,0};
+      if(W.clear(a,b))return false;
+      // Try a short sidewalk dog-leg around a post or corner, but do not call a cab
+      // to the wrong side of an impassable building, retaining wall or fence.
+      vec3 d=norm(flat(b-a)),rt{-d.z,0,d.x};
+      for(float side:{2.2f,-2.2f,4.4f,-4.4f}) {
+        vec3 mid=(a+b)*.5f+rt*side;
+        if(W.clear(a,mid) && W.clear(mid,b))return false;
+      }
+      return true;
+    }),curb.end());
+    if(curb.empty()){gDash.hint("No pickup curb here. Walk to a street and press [H].",4);return;}
+    phase=SEARCH; hailAt=hero.p; pickupRoutes.clear();totalWait=0;refused.clear();lastDispatchReason="";
+    for(auto s:curb) pickupRoutes.push_back(plan(s));
+    // Give an empty street one beat for the arm signal, then create a real offscreen driver.
+    age=0;retry=1.35f;dispatchBirths=0;search(false);
+  }
+  static bool landAt(Stop target,vec3 &out) {
+    const Lane &l=gMap.lane[target.id]; vec3 f;gMap.at(target.id,target.s,&f);
+    vec3 rt=norm(vec3{-f.z,0,f.x});f=norm(flat(f));
+    for(float side:{0.f,1.f,2.f,.5f,-.5f}) for(float along:{0.f,1.8f,-1.8f,3.8f,-3.8f,6.f,-6.f}) {
+      vec3 p=target.curb+rt*side+f*along;
+      p.y=W.ground(p.x,p.z,target.curb.y+1.25f).y;
+      if(!worldOK(p) || fabsf(p.y-target.curb.y)>1.3f || !Player::roomAt(p)) continue;
+      bool near=false;
+      for(const auto &n:life.npc) if(n.on && len2(n.p-p)<.75f*.75f){near=true;break;}
+      if(!near){out=p;return true;}
+    }
+    return false;
+  }
+  void buildQuote() {
+    quote=Approach();dest=Stop();fare=0;metres=0;
+    auto *a=get(); auto list=placesList(); if(!a || list.empty()) return;
+    choice=(choice+(int)list.size())%(int)list.size(); destinationName=list[choice].name;
+    pinWas=gDash.pinOn;pinPoint=gDash.pin;
+    float best=Traffic::INF; const auto curbs=stops(list[choice].p, choice==0 && gDash.pinOn ? 65.f : 90.f);
+    for (auto s:curbs) {
+      if(s.walk>curbs.front().walk+22) break;
+      Approach q=plan(s);float d=q.left(a->plan[0],a->s);
+      if(d<15 || d>=Traffic::INF) continue;
+      float score=d+s.walk*9; if(score>=best) continue; best=score;
+      dest=s;metres=d;fare=(int)price(d);quote=std::move(q);
+    }
+  }
+  bool beside(const Traffic::Agent &a) const {
+    if(a.car<0 || a.v>.4f || fabsf(a.p.y-hero.p.y)>1.8f) return false;
+    auto &c=cars.v[a.car]; vec3 v=c.local(hero.p);
+    return fabsf(v.x)<c.s().half.x+1.8f && fabsf(v.z)<c.s().half.z+2.6f;
+  }
+  // Keep the entire skater, including the crown/brim, under the headliner at the actual rear bench.
+  // Build once in cabin-space; apply the live car transform last, so grades, turns and camber cannot unseat them.
+  static Skel rearPose(const Vehicle &c) {
+    Skel p=carArt.seatPose(VK_CAB,3,0);
+    const vec3 shift=carArt.seatShift(VK_CAB,3,c.dent<0?nullptr:gDents.d[c.dent].d);
+    for(auto &j:p.j) j=c.at(j+shift);
+    return p;
+  }
+  void sit() {
+    auto *a=get(); if(!a || a->car<0) return;
+    const auto &c=cars.v[a->car];
+    hero.p=c.p;hero.v=c.v;hero.yaw=c.yaw();
+    player.sk=rearPose(c);
+  }
+  // Body-space walking points remain registered to the stopped cab even as its suspension settles.
+  bool planEntry(const Vehicle &c) {
+    entryCount=0;entryLength=0;
+    vec3 st=c.local(hero.p);entryFloor=clampf(st.y,-.35f,.48f);
+    auto point=[&](vec3 p){
+      if(entryCount && len(p-entryWay[entryCount-1])<.025f) return;
+      if(entryCount) entryLength+=len(flat(p-entryWay[entryCount-1]));
+      entryDistances[entryCount]=entryLength;entryWay[entryCount++]=p;
+    };
+    point(st);
+    // Circle a bumper when approached from the traffic side; never lerp the avatar through a car.
+    const float outside=c.s().half.z+.41f, tip=c.s().half.x+.46f;
+    if(st.z<outside-.07f) {
+      if(st.z<0 && fabsf(st.x)<tip) {
+        float end=st.x<.08f?-tip:tip;
+        point({st.x,entryFloor,std::min(st.z,-outside)});
+        point({end,entryFloor,std::min(st.z,-outside)});
+        point({end,entryFloor,outside});
+      } else if(fabsf(st.x)>=c.s().half.x) {
+        point({sgn(st.x)*std::max(tip,fabsf(st.x)),entryFloor,st.z});
+        point({sgn(st.x)*std::max(tip,fabsf(st.x)),entryFloor,outside});
+      } else point({st.x,entryFloor,outside});
+    }
+    // Stand just aft of the leaf's swing radius. From here the right hand can reach its trailing handle.
+    point({-1.11f,entryFloor,1.43f});
+    if(entryCount==1) entryWay[1]=entryWay[0],entryDistances[1]=0,entryCount=2;
+    for(int i=1;i<entryCount;i++){
+      const int steps=std::max(1,(int)ceilf(len(entryWay[i]-entryWay[i-1])/.35f));
+      for(int n=1;n<=steps;n++){
+        vec3 p=c.at(lerp(entryWay[i-1],entryWay[i],float(n)/steps));
+        auto h=W.ground(p.x,p.z,c.p.y+.53f);p.y=h.y;
+        if(fabsf(p.y-c.p.y)>.58f || !Player::roomAt(p,c.id)) return false;
+      }
+    }
+    entryWalk=entryLength>.06f?std::max(.23f,entryLength/2.5f):0.f;
+    return true;
+  }
+  static vec3 entryHandle(const Vehicle &c,float open) {
+    vec3 h=carArt.pivot[VK_CAB][VP_DOOR_RR];
+    if(len2(h)<.1f) h={-.19f,.60f,.93f};
+    return c.at(h+qrot(qaxis({0,1,0},1.12f*open),vec3{-.93f,.81f,.968f}-h));
+  }
+  void entryStep(const Vehicle &c,float dt) {
+    float t=std::max(0.f,age-entryWalk);
+    if(age<entryWalk) {
+      float u=sat(age/entryWalk),dist=entryLength*(u<.12f ? u*u/(.24f*.88f) :
+          u>.88f ? 1-(1-u)*(1-u)/(.24f*.88f) : (u-.06f)/.88f);
+      int i=1;while(i+1<entryCount && dist>entryDistances[i]) ++i;
+      float f0=sat((dist-entryDistances[i-1])/std::max(.001f,entryDistances[i]-entryDistances[i-1]));
+      vec3 p=c.at(lerp(entryWay[i-1],entryWay[i],f0)), dir=c.at(entryWay[i])-c.at(entryWay[i-1]);
+      p.y=W.ground(p.x,p.z,c.p.y+.53f).y;
+      const float speed=entryLength/(entryWalk*.88f)*std::min({1.f,u/.12f,(1-u)/.12f});
+      const float yaw=atan2f(dir.z,dir.x);
+      entryYaw=lerpAng(entryYaw,yaw,1-expf(-dt*13.f));
+      Move m;m.speed=speed;m.phase=dist*TAU/strideOf(2.5f);
+      Skel k=sized(solveBody(moveBody(p,entryYaw,m,player.look,age)),p,player.look.scale);
+      player.sk=blendSkel(entryFrom,k,smooth(0,.15f,age));hero.p=p;hero.v=norm(flat(dir))*speed;hero.yaw=entryYaw;
+      return;
+    }
+    vec3 p=c.at(entryWay[entryCount-1]);p.y=W.ground(p.x,p.z,c.p.y+.53f).y;
+    vec3 rt=c.right(),F=c.fwd(),up=c.up();
+    float toward=c.yaw()-.64f;
+    Move m;
+    BodyIn b=moveBody(p,lerpAng(entryYaw,toward,smooth(0,.32f,t)),m,player.look,t);
+    float open=smooth(.20f,.61f,t)*(1-smooth(1.50f,entryTime,t));
+    if((c.broken|c.loose)&(1u<<VP_DOOR_RR)) open=0;
+    rearSwing=open;
+    b.spine=norm(b.spine+(F*.13f-rt*.14f)*smooth(0,.22f,t));b.pelvis-=up*.065f*smooth(0,.22f,t);
+    reachTo(b,0,entryHandle(c,open),rt*.22f-up,.98f*smooth(0,.22f,t));
+    Skel handle=sized(solveBody(b),p,player.look.scale);
+    // With one foot in the footwell, tilt the head and shoulders beneath the gutter *before* sliding across it.
+    auto at=[&](float x,float y,float z){return c.at({x,y,z});};
+    BodyIn d;d.pelvis=at(-.78f,.62f,.99f);d.spine=norm(up*.58f+F*.16f-rt*.76f);
+    d.up=norm(up-rt*.42f);d.hipR=norm(rt+F*.25f);d.shR=norm(rt+up*.64f-F*.15f);
+    d.look=norm(F*.72f-rt*.63f-up*.26f);
+    d.anL=at(-.39f,.39f,.47f);d.toeL=d.anL+F*.14f;d.upL=up;d.kneeL=F+up*.36f-rt*.25f;
+    d.anR=at(-.92f,entryFloor+.095f,1.33f);d.toeR=d.anR+F*.12f-rt*.045f;d.upR=up;d.kneeR=F*.72f+rt*.60f;
+    d.haL=at(-.53f,.78f,.40f);d.pmL=F*.04f-up*.06f;d.elbL=-F-up*.5f;
+    d.haR=at(-.50f,.91f,1.17f);d.pmR=F*.06f-rt*.04f;d.elbR=rt*.7f-F;
+    Skel crouch=solveBody(d), seated=rearPose(c);
+    // Lower before moving in; keep the outer shoe planted while the inner leg steps over the sill.
+    BodyIn tuck=d;
+    tuck.pelvis=at(-1.04f,.63f,1.28f);tuck.spine=norm(up*.69f+F*.21f-rt*.59f);
+    tuck.up=norm(up-rt*.28f);tuck.shR=norm(rt+up*.57f);tuck.anL=at(-.58f,entryFloor+.23f,1.04f);
+    tuck.toeL=tuck.anL+F*.13f-rt*.03f;tuck.haL=at(-.66f,.96f,.97f);
+    Skel lowered=solveBody(tuck);
+    Skel k=t<.57f ? handle :
+      t<.84f ? blendSkel(handle,lowered,smooth(.57f,.84f,t)) :
+      t<1.10f ? blendSkel(lowered,crouch,smooth(.84f,1.10f,t)) :
+      blendSkel(crouch,seated,smooth(1.10f,1.55f,t));
+    if(entryWalk<.15f && age<.15f) k=blendSkel(entryFrom,k,smooth(0,.15f,age));
+    if(t>=1.50f && t<entryTime && open>0) {
+      // Pull the rear door shut from the seat, then let the hand return to the lap.
+      float w=smooth(1.45f,1.62f,t)*smooth(entryTime,1.65f,t);
+      vec3 sh=k.j[J_SHR],lap=k.j[J_HAR],grip=at(-.62f,.83f,.77f)+rt*(.35f*open);
+      vec3 hand=lerp(lap,grip,w),el=ik2(sh,hand,UARM,FARM,rt-up*.45f);
+      k.j[J_ELR]=lerp(k.j[J_ELR],el,w);k.j[J_PMR]+=hand-k.j[J_HAR];k.j[J_HAR]=hand;
+    }
+    player.sk=k;
+    hero.p=lerp(p,c.p,smooth(.62f,1.60f,t));hero.v=c.v;hero.yaw=lerpAng(toward,c.yaw(),smooth(.52f,1.42f,t));
+    if(t>=.22f && t-dt<.22f) snd.play(SX_DOOR,.28f,0,1.32f);
+    if(t>=entryTime){
+      phase=METER;age=0;refresh=0;rearSwing=0;choice=0;buildQuote();sit();snd.play(SX_DOOR,.55f);
+    }
+  }
+  void board() {
+    auto *a=get(); if(!a || !ready || !beside(*a)) return;
+    if(!planEntry(cars.v[a->car])) {message="Path blocked. Stand beside the curbside rear door and press [H].";msgT=2.8f;refresh=0;return;}
+    boardingCurb=hero.p;entryFrom=player.sk;entryYaw=hero.yaw;rearSwing=0;hero.veh=-1;player.target=-1;player.nearVeh=-1;
+    player.aimW=0;player.aiming=false;player.mode(PM_PASSENGER);
+    a->vacant=false;traffic.cabBeckoning=false;phase=BOARDING;age=0;refresh=0;msgT=0;
+  }
+  void depart() {
+    if(!get() || dest.id<0) {message="No street route to this stop";msgT=3;return;}
+    if(hero.cash<fare) {message=fmt("Need $%d  /  wallet $%ld",fare,hero.cash);msgT=3;return;}
+    auto &a=*get();traffic.cabNext=quote.next;hold(a,dest);traffic.extend(a,0);
+    age=0;msgT=0;stopRequested=false;boardingOdo=a.odo;phase=RIDE;
+  }
+  void unreserve(bool dwell=false) {
+    auto *a=get();
+    if(a && a->kind==VK_CAB && (a->car<0 || (traffic.slot[a->car]==gen && cars.v[a->car].gen==gen && cars.v[a->car].driver==DR_CIVIL))) {
+      a->vacant=true; a->halt=Traffic::H_NONE;a->haltLane=-1;a->latT=0;
+      if(dwell && a->st==Traffic::T_DRIVE) {a->halt=Traffic::H_FARE;a->haltLane=a->plan[0];a->haltS=a->s;a->haltT=2.5f;a->haltLat=a->lat;}
+    }
+    traffic.cabGen=0;traffic.cabNext.clear();traffic.cabBeckoning=false;
+    agent=-1;gen=0;ready=false;pickupLoop=-1;
+  }
+  void clear(bool dwell=false) {
+    unreserve(dwell);phase=OFF;stopRequested=false;label.clear();pickupRoutes.clear();quote=Approach();age=0;msgT=0;refused.clear();
+  }
+  void redispatch(const char *reason) {
+    lastDispatchReason=reason;if(gen) refused.push_back(gen);
+    unreserve();phase=SEARCH;age=0;retry=.22f;refresh=0;
+    message="Dispatch is sending a different cab.   [X] Cancel";msgT=2.4f;
+  }
+  void cancel(const char *why) {
+    if(hero.mode==PM_PASSENGER) {
+      vec3 out=boardingCurb; bool here=false;
+      for(auto s:stops(hero.p,19)) if(landAt(s,out)){here=true;break;}
+      if(!here) {W.stream(boardingCurb,{},true);out=Player::freeNear(boardingCurb,boardingCurb.y+1);}
+      player.toFoot(out,hero.yaw);
+    }
+    clear();gDash.hint(why,3.0f);
+  }
+  // Skip has no straight-line driving and no separate payment path. Relocate the SAME agent,
+  // only after verifying the endpoint and a free stretch of that road in the loaded neighborhood.
+  bool canPark(Stop at,const Traffic::Agent &me) const {
+    vec3 d,p=gMap.at(at.id,at.s-VEH[VK_CAB].axF,&d),rt=norm(vec3{-d.z,0,d.x});
+    p+=rt*.36f; auto clearOf=[&](vec3 q,vec3 f,float hx,float hz) {
+      vec3 v=q-p;float a=fabsf(dot(d,f)),b=fabsf(dot(rt,f));
+      return fabsf(v.y)>3 || fabsf(dot(v,d))>VEH[VK_CAB].half.x+hx*a+hz*b+.5f || fabsf(dot(v,rt))>VEH[VK_CAB].half.z+hx*b+hz*a+.27f;
+    };
+    for(const auto &a:traffic.ag) if(a.on && a.gen!=me.gen && !clearOf(a.p,a.dir,VEH[a.kind].half.x,VEH[a.kind].half.z)) return false;
+    for(const auto &c:cars.v) if(c.on && c.gen!=me.gen && !clearOf(c.p,c.fwd(),c.s().half.x,c.s().half.z)) return false;
+    for(const auto &n:life.npc) if(n.on && !clearOf(n.p,d,.4f,.4f)) return false;
+    for(float along:{-1.6f,0.f,1.6f}) {vec3 u=p+d*along,v=u,n;if(W.collide(v,.9f,.38f,1.45f,n) && len(v-u)>.06f) return false;}
+    return worldOK(p);
+  }
+  // A passenger can ring for the next curb anywhere on the route. Stay seated while
+  // moving, including on the bridge or in an intersection. Do not fast-travel off-route.
+  static bool curbLane(int id) {
+    if(id<0 || id>=(int)gMap.lane.size()) return false;
+    const auto &l=gMap.lane[id];
+    return !l.link && l.right<0 && l.len>=19 && gMap.road[l.road].kind!=RK_BRIDGE && !traffic.geo[id].shut;
+  }
+  int partialFare(const Traffic::Agent &a) const {
+    // Money is in whole dollars. No minimum flag-drop for an early stop.
+    const float fraction=sat((a.odo-boardingOdo)/std::max(.01f,metres));
+    return std::min(fare,(int)floorf(fare*fraction+.5f));
+  }
+  void finishAt(vec3 foot,const Traffic::Agent &a,int charge,bool early) {
+    if(hero.cash<charge) {cancel("Ride canceled: fare unavailable. No charge.");return;}
+    const float yaw=atan2f(a.dir.z,a.dir.x);
+    player.toFoot(foot,yaw);clear(true);
+    if(charge>0) places.spend(charge);
+    gDash.hint(early?fmt("Early drop-off: $%d for distance ridden.",charge):
+                     fmt("Taxi receipt: $%d. Thanks for riding.",charge),4);
+  }
+  bool letOffHere(Traffic::Agent &a) {
+    int id=a.plan[0];
+    if(a.v>.14f || !curbLane(id) || a.s<7 || a.s>gMap.lane[id].len-6) return false;
+    vec3 out;
+    if(!landAt(point(id,a.s),out)) return false;
+    finishAt(out,a,partialFare(a),true);
+    return true;
+  }
+  void turnToCurb(Traffic::Agent &a,bool retryBlocked) {
+    // Forward search finds a *drivable* curb, not the nearest point across lanes or water.
+    // Junctions, bridge lanes and inner lanes may be traversed but never used for alighting.
+    const int n=(int)gMap.lane.size(), start=a.plan[0];
+    if(start<0 || start>=n) return;
+    const bool stillAtPickup=a.odo-boardingOdo<.15f && a.v<=.36f;
+    const float brake=(a.v<.16f || stillAtPickup?0.f:3.f+a.v*.45f+a.v*a.v*.23f);
+    const float runway=std::max(retryBlocked?9.f:0.f,brake);
+    const float oldLeft=quote.left(start,a.s);
+    float best=retryBlocked?1800.f:std::max(0.f,std::min(oldLeft,1800.f))+.1f;
+    std::vector<float> from(n,Traffic::INF);
+    using Node=std::pair<float,int>;
+    std::vector<Node> queue;from[start]=-a.s;queue.push_back({a.s,start});
+    Stop chosen;
+    while(!queue.empty()) {
+      std::pop_heap(queue.begin(),queue.end());Node top=queue.back();queue.pop_back();
+      int id=top.second;float d=-top.first;if(d>from[id])continue;if(d>=best)break;
+      const auto &l=gMap.lane[id];
+      if(curbLane(id)){
+        // On a future lane leave time to brake after the intersection.
+        const float initial=id==start?8.f:std::max(11.f,std::min(32.f,l.spd*l.spd*.16f));
+        float first=std::max(initial,runway-d),last=l.len-7;
+        for(float t=first;t<=last+.01f && d+t<best;t=std::min(t+7.f,last)) {
+          Stop q=point(id,std::min(t,last));vec3 out;
+          if(worldOK(q.curb) && canPark(q,a) && landAt(q,out)){best=d+t;chosen=q;break;}
+          if(t>=last)break;
+        }
+      }
+      const float exitDist=d+l.len;
+      if(exitDist>=best) continue;
+      for(int j:l.next) if(!traffic.geo[j].shut && exitDist<from[j]) {
+        from[j]=exitDist;queue.push_back({-exitDist,j});std::push_heap(queue.begin(),queue.end());
+      }
+    }
+    if(chosen.id>=0) {
+      auto route=plan(chosen);
+      if(route.left(start,a.s)>=0 && route.left(start,a.s)<Traffic::INF) {
+        dest=chosen;quote=std::move(route);
+        traffic.cabNext=quote.next;
+      }
+    }
+    // If there is no better curb, keep the already-agreed/legal route. The passenger can
+    // also get off at an intervening clear curb where traffic has already stopped.
+    hold(a,dest);traffic.extend(a,0);
+  }
+  void requestStop() {
+    if(phase!=RIDE || stopRequested)return;
+    auto *a=get();
+    if(!a || a->car<0 || !usable(*a,false)){cancel("Ride interrupted. No charge.");return;}
+    stopRequested=true;
+    if(letOffHere(*a))return;
+    turnToCurb(*a,false);retry=0;refresh=0;
+    message="Stop requested. Pulling over at a safe curb.";msgT=2.5f;
+  }
+  void arrive(bool skip) {
+    if(phase!=RIDE || stopRequested) return;
+    auto *a=get(); if(!a || a->car<0 || !usable(*a,false)) {cancel("Ride interrupted. No charge.");return;}
+    if(hero.cash<fare) {cancel("Ride canceled: fare unavailable. No charge.");return;}
+    Stop end=dest;vec3 foot;
+    if(skip && !Driver::loaded(end.curb)) W.stream(end.curb,{},true);
+    if(skip) {
+      bool found=false;const auto &l=gMap.lane[end.id];
+      for(float delta:{0.f,6.f,-6.f,12.f,-12.f,18.f,-18.f}) {
+        Stop trial=point(dest.id,clampf(dest.s+delta,8.f,l.len-7.f));
+        if(canPark(trial,*a) && landAt(trial,foot)) {end=trial;found=true;break;}
+      }
+      if(!found){message="Drop-off blocked. Driver is waiting for a clear curb.";msgT=3;return;}
+      a->plan[0]=end.id;a->back[0]=a->back[1]=-1;a->s=end.s;a->lat=a->latT=.36f;
+      a->v=a->acc=a->want=a->latV=a->back_=0;a->lights=VL_BRAKE|VL_TAXI;
+      traffic.extend(*a,0);traffic.stand(*a);traffic.sync(agent,0);traffic.sort();traffic.cabAfterSkip=gen;
+    } else if(!landAt(end,foot)) {message="Drop-off blocked. Waiting for the sidewalk to clear.";msgT=2;return;}
+    finishAt(foot,*a,fare,false);
+  }
+  bool keys(const Input &k) {
+    if(phase==OFF) {
+      if(k.hit[K_HORN] && hero.mode==PM_FOOT){hail();return true;}
+      if(k.hit[K_HORN] && hero.mode==PM_BOARD) {gDash.hint("Step off with [G], then hail a cab with [H].",3);return false;} return false;
+    }
+    if(!allowed() || ((phase==BOARDING || phase==METER || phase==RIDE) ? hero.mode!=PM_PASSENGER : hero.mode!=PM_FOOT)) {cancel("Taxi canceled. No charge.");return false;}
+    if(phase==SEARCH || phase==PICKUP) {
+      if(k.hit[K_X] || k.hit[K_HORN]) {
+        auto *a=get();
+        if(k.hit[K_X]) cancel("Taxi hail canceled.");
+        else if(phase==PICKUP && ready && a && beside(*a)) board();
+        else {message=ready?"Walk up to the rear door, then press [H].":"Wait for the marked cab to stop.";msgT=2;refresh=0;}
+        return true;
+      }
+      return false; // still free to walk, fight, or deliberately steal a different car with F
+    }
+    if(phase==BOARDING) {if(k.hit[K_X]) cancel("Taxi canceled. No charge.");return true;}
+    if(phase==METER) {
+      if(k.hit[K_X]) {cancel("Taxi canceled. No charge.");return true;}
+      if(gDash.pinOn!=pinWas || (gDash.pinOn && len2(gDash.pin-pinPoint)>1)){choice=0;buildQuote();}
+      if(k.hit[K_LEFT] || k.hit[K_RIGHT]) {choice+=k.hit[K_RIGHT]?1:-1;msgT=0;buildQuote();}
+      else if(k.hit[K_OK]) depart();
+    } else if(phase==RIDE) {
+      if(k.hit[K_X])requestStop();  // X wins if pressed together with Skip.
+      else if(k.hit[K_OLLIE] && !stopRequested)arrive(true);
+    }
+    return true;
+  }
+  std::string label;
+  void step(float dt) {
+    if(phase==OFF) return;
+    age+=dt;msgT-=dt;retry-=dt;refresh-=dt;
+    bool aboard=phase==BOARDING || phase==METER || phase==RIDE;
+    if(!allowed() || (aboard?hero.mode!=PM_PASSENGER:hero.mode!=PM_FOOT)) {cancel("Taxi unavailable. No charge.");return;}
+    if(!aboard) {
+      totalWait+=dt;
+      if(len(hero.p-hailAt)>48){cancel("You left the pickup curb. Taxi hail canceled.");return;}
+      if(phase==SEARCH && age>130){cancel("Dispatch could not reach this curb. Hail again one block over.");return;}
+    }
+    if(phase==SEARCH && retry<=0) {search(totalWait>1.3f);retry=1.6f;}
+    auto *a=get();
+    if(phase!=SEARCH && (!a || !usable(*a,false) || (aboard && a->car<0))) {
+      if(phase==PICKUP) redispatch(!a?"lost-agent":a->st!=Traffic::T_DRIVE?"off-lane":a->panic>0?"panic":"car-unavailable");
+      else {cancel("Driver unavailable. No charge.");return;}
+    }
+    if(phase==PICKUP) {
+      if(pickupLoop>=0 && a->plan[0]!=pickupLoop) {
+        traffic.cabNext[pickupLoop]=-1;pickupLoop=-1;hold(*a,pickup);traffic.extend(*a,0);
+      }
+      ready=pickupLoop<0 && a->car>=0 && a->plan[0]==pickup.id && fabsf(a->s-pickup.s)<2.6f && a->v<.35f;
+      // A curbside queue may keep the front axle a few metres short. Board only if stationary
+      // on the reserved outer lane and already near the caller, never at a distant red light.
+      if(!ready && pickupLoop<0 && a->car>=0 && a->plan[0]==pickup.id && a->v<.20f && a->s<=pickup.s && pickup.s-a->s<9 && beside(*a)){
+        ready=true;pickup=point(a->plan[0],a->s);hold(*a,pickup);
+      }
+      if(!ready && fabsf(a->odo-observedOdo)<.8f) stalled+=dt; else {stalled=0;observedOdo=a->odo;}
+      // Long legal approaches remain assigned while making progress; only an actually
+      // stranded driver should forfeit the call. A signal stop is not a breakdown.
+      if(!ready && stalled>38 && (a->why!='l' || stalled>75)) redispatch("no-progress");
+      else {gDash.blip(a->p,0xffcb28,BI_CAR,true,"Your yellow cab");beacons.add(a->p,1.45f,0xffcb28);}
+    }
+    if(phase==BOARDING) {
+      entryStep(cars.v[a->car],dt);
+    } else if(aboard) {
+      sit();
+      if(phase==METER && (gDash.pinOn!=pinWas || (gDash.pinOn && len2(gDash.pin-pinPoint)>1))) {choice=0;buildQuote();}
+      if(phase==RIDE) {
+        gDash.blip(dest.curb,0xffcb28,BI_FRIEND,true,stopRequested?"Requested curb stop":"Taxi drop-off");
+        if(stopRequested) {
+          if(retry<=0){
+            retry=.28f;
+            if(letOffHere(*a))return;
+            // Traffic can fill a sidewalk after it was selected, or a cab can
+            // overshoot it. Find another curb rather than trapping the passenger.
+            if(a->halt!=Traffic::H_FARE || (a->plan[0]==dest.id &&
+                (a->s>dest.s+2 || (a->v<.14f && fabsf(a->s-dest.s)<2)))) {
+              turnToCurb(*a,true);retry=1.5f;
+            }
+          }
+        } else if(a->plan[0]==dest.id && a->v<.25f && fabsf(dest.s-a->s)<2.f && retry<=0) {retry=1;arrive(false);if(phase==OFF)return;}
+      }
+    }
+    if(refresh>0) return;refresh=.20f;
+    if(msgT>0) label=message;
+    else if(phase==SEARCH) label="Hailing a yellow cab ...   [X] Cancel";
+    else if(phase==PICKUP) label=ready?(beside(*a)?"[H] Back seat (passenger)   [X] Cancel":"Your cab is waiting. Walk up to its rear door."):
+        fmt("Yellow cab is on its way: %dm by road   [X] Cancel",(int)std::max(0.f,approachMetres-std::max(0.f,a->odo-approachOdo)));
+    else if(phase==BOARDING) label="Climbing into the back seat ...   [X] Cancel";
+    else if(phase==METER) {auto list=placesList();choice=std::min(choice,(int)list.size()-1);
+      label=dest.id<0 ? fmt("[A] %s [D]   No reachable curb   [X] Leave",list[choice].name) :
+        fmt("[A] %s [D]   %dm / $%d   [ENTER] Ride   [X] Leave",list[choice].name,(int)metres,fare);
+    } else if(stopRequested) label=fmt("Stopping at next safe curb   Meter $%d",partialFare(*a));
+    else label=fmt("%s   [X] Stop here   [SPACE] Skip   [Y] Back-seat cinema",destinationName.c_str());
+    gDash.hint(label,.32f);
+  }
+  int slot() const {auto *a=get();return a ? a->car : -1;}
+};
+static CabRide cabRide;
+
+// Presentation only. The fare generation, the simulation car and the rendered snapshot
+// must all agree: a recycled slot, a replay, or a switch to the driver's seat can't inherit it.
+struct CabCinema {
+  uint32_t viewGen=0, dialGen=0, rememberedGen=0;
+  int previous=ST_OFF, dial=ST_MIRROR;
+  float yaw=0, pitch=0, time=0, notice=0, cut=0;
+  vec3 eye{}, direction{1,0,0};
+  static bool aboard() {
+    if(hero.mode!=PM_PASSENGER || cabRide.phase!=CabRide::RIDE || !CabRide::allowed()) return false;
+    const auto *a=cabRide.get();
+    return a && a->car>=0 && a->car<VEH_MAX && CabRide::usable(*a,false);
+  }
+  static bool matches(const Snap &s) {
+    return aboard() && s.mode==PM_PASSENGER && !s.cabBoarding && s.veh==cabRide.slot() &&
+      s.veh>=0 && s.veh<VEH_MAX && s.veh_[s.veh].kind==VK_CAB && s.veh_[s.veh].gen==cabRide.gen;
+  }
+  void endView(bool manual=false) {
+    if(viewGen && manual)cut=.18f;
+    if(!manual)cut=0;
+    viewGen=0;time=notice=0;
+  }
+  void endRadio() {
+    if(dialGen) {dialGen=0;if(snd.station.load()!=previous)snd.tune(previous);}
+  }
+  void guard(bool play) {
+    bool ride=aboard();
+    if(!play || !ride || (viewGen && viewGen!=cabRide.gen))endView();
+    if(!play || !ride || (dialGen && dialGen!=cabRide.gen))endRadio();
+    if(!ride)rememberedGen=0;
+  }
+  void toggle() {
+    if(!aboard())return;
+    if(viewGen) {endView(true);return;}
+    viewGen=cabRide.gen; yaw=-.38f;pitch=.025f;time=cut=0;notice=5;
+  }
+  void look(float mx,float my) {
+    yaw=clampf(yaw+mx*.0032f,-2.62f,2.62f);
+    pitch=clampf(pitch-my*.0028f,-.98f,.95f);
+  }
+  void remember() {
+    if(rememberedGen==cabRide.gen)return;
+    rememberedGen=cabRide.gen;dial=ears.mute?ST_OFF:ST_MIRROR;
+  }
+  void nextStation() {
+    if(!aboard())return;
+    remember();if(snd.music.load())dial=(dial+1)%ST_N;
+    notice=4;
+  }
+  void routeRadio(bool valid) {
+    if(!valid){endRadio();return;}
+    if(dialGen!=cabRide.gen){endRadio();previous=snd.station.load();dialGen=cabRide.gen;remember();}
+    const int tune=snd.music.load()?dial:(int)ST_OFF;
+    if(snd.station.load()!=tune)snd.tune(tune);
+  }
+  // Eye location follows the same cabin-space rig/deformation and the exact interpolated
+  // vehicle that Cars::draw receives. No extra world-space spring (lag through the glass).
+  static vec3 localEye(const VehS &c) {
+    const auto &r=carArt.seats[VK_CAB][3];
+    vec3 h=r.lid>0?r.head:carArt.seatPose(VK_CAB,3,0).j[J_HEAD];
+    return h+carArt.seatShift(VK_CAB,3,c.dent<0?nullptr:gDents.d[c.dent].d)+vec3{.083f,.073f,-.025f};
+  }
+  void compose(View &v,const Snap &s,float dt) {
+    if(!viewGen) {
+      if(cut>0){cut=std::max(0.f,cut-dt);v.fade*=1-.62f*smooth(0,.18f,cut);}
+      return;
+    }
+    if(!matches(s)) {endView();return;}
+    const auto &c=s.veh_[s.veh];
+    eye=c.p+qrot(c.q,localEye(c)); direction=qrot(c.q,{cosf(yaw)*cosf(pitch),sinf(pitch),sinf(yaw)*cosf(pitch)});
+    const float priorFade=v.fade;
+    v=View();v.cabInterior=true;v.eye=eye;v.at=eye+direction;v.up=qrot(c.q,{0,1,0});
+    v.fov=1.28f;v.dof=0;v.focus=8;v.fade=priorFade*(.38f+.62f*smooth(0,.18f,time)); // cut, don't fly through the roof
+    time+=dt;notice=std::max(0.f,notice-dt);
+  }
+};
+static CabCinema cabCinema;
+static bool playerOwnsCabBack(const Vehicle &c) {return c.kind==VK_CAB && hero.mode==PM_PASSENGER && cabRide.slot()==c.id;}
+
+static bool passengerFarePending() {return cabRide.phase!=CabRide::OFF;}
+
+// Street hail: an additive, fixed-tick pose. Record the posed skeleton itself so the
+// chase camera, shadow, motion interpolation and replay all see the same open-hand wave.
+// Never change input, the player's inventory, movement, or the simulation skeleton.
+struct CabHailGesture {
+  static constexpr float END=2.24f, PERIOD=6.4f;
+  bool wasWaiting=false;
+  float t=PERIOD, release=0;
+  static vec3 swing(vec3 rest,vec3 out,vec3 high,float w) {
+    // The wrist travels around the shoulder on the outside, not straight through the ribs.
+    float a=1.f-w;
+    return norm(rest*(a*a)+out*(2.f*a*w)+high*(w*w));
+  }
+  static void pose(Skel &sk,float age,float w) {
+    if(w<=0) return;
+    vec3 *j=sk.j;
+    const vec3 up=norm(j[J_NECK]-j[J_CHEST]), side=norm(projPlane(j[J_SHR]-j[J_SHL],up));
+    const vec3 front=norm(cross(up,side));
+    const vec3 sh=j[J_SHR], el=j[J_ELR], ha=j[J_HAR];
+    const vec3 oldU=el-sh, oldL=ha-el, pm=j[J_PMR]-ha;
+    const float upper=len(oldU), lower=len(oldL);
+    if(upper<.05f || lower<.05f || len2(front)<.5f) return;
+    // The elbow leads the lift. Once up, the forearm makes two asymmetric broad sweeps;
+    // the wrist rolls the open palm slightly at either end then relaxes on the way down.
+    const float beat=smooth(.36f,.56f,age)*smooth(1.70f,1.43f,age);
+    const float ph=TAU*(age-.46f)*1.48f;
+    const float wave=sinf(ph)*beat, wrist=sinf(ph-.38f)*beat;
+    const vec3 highU=norm(up*(.74f-.045f*wave)+side*(.66f+.105f*wave)+front*.12f);
+    const vec3 highL=norm(up*(.95f-.04f*wave)+side*(.04f+.74f*wave)+front*(.09f+.055f*beat));
+    const vec3 U=swing(oldU/upper,norm(side*.94f+front*.23f-up*.28f),highU,w);
+    const float w2=w*(.83f+.17f*w);
+    const vec3 L=swing(oldL/lower,norm(side*.80f+front*.41f+up*.40f),highL,w2);
+    j[J_SHR]=sh+(up*.040f+side*.014f)*w;
+    j[J_ELR]=j[J_SHR]+U*upper;
+    j[J_HAR]=j[J_ELR]+L*lower;
+    vec3 face=norm(projPlane(front+side*(.12f+.31f*wrist),L));
+    vec3 palm=norm(lerp(norm(pm),face,w));
+    if(len2(palm)<.3f) palm=face;
+    j[J_PMR]=j[J_HAR]+palm*lerp(len(pm),.069f,w); // under .075 selects the genuine open-hand mesh
+  }
+  void write(Snap &s,float dt,bool waiting,bool curbReady,bool pressed) {
+    const bool free=s.mode==PM_FOOT && player.ground &&
+        (player.act==Player::A_MOVE || player.act==Player::A_LAND) &&
+        !player.aiming && player.aimW<.18f && player.fireT<=0;
+    if(!free) {t=PERIOD;release=0;wasWaiting=waiting;return;}
+    if(waiting && (!wasWaiting || (t>=END && pressed) || (!curbReady && t>=PERIOD))) t=0;
+    wasWaiting=waiting;
+    release=waiting?1.f:std::max(0.f,release-dt*4.8f);
+    t=std::min(PERIOD,t+dt);
+    const float w=smooth(0.f,.46f,t)*smooth(END,1.70f,t)*release;
+    if(w<=0) return;
+    pose(s.sk,t,w);
+    if(w>.035f){s.item=0;s.aim={};} // free the signaling hand; input and equipped item are untouched
+  }
+};
+static CabHailGesture cabHailGesture;
+
+
 // ---- what every key does, by what the player is doing ----
-enum Guide { GU_FOOT, GU_BOARD, GU_BMX, GU_MOTO, GU_CAR, GU_SWIM, GU_TAPE, GU_N };
+enum Guide { GU_FOOT, GU_BOARD, GU_BMX, GU_MOTO, GU_CAR, GU_SWIM, GU_TAPE, GU_CAB, GU_N };
 struct KeyRow {
   const char *k, *d;
 };
@@ -69866,6 +72688,7 @@ static const KeySheet &keySheet(int g) {
                                 {{"M", "City map"},
                                  {"TAB", "This list"},
                                  {"P", "Pause, options"},
+                                 {"F2", "Cheat menu"},
                                  {"Z", "Replay"},
                                  {"C", "Camera"},
                                  {"B", "Music on / off"},
@@ -69874,6 +72697,7 @@ static const KeySheet &keySheet(int g) {
                                 {{"M", "City map"},
                                  {"TAB", "This list"},
                                  {"P", "Pause, options"},
+                                 {"F2", "Cheat menu"},
                                  {"Z", "Replay"},
                                  {"C", "Camera"},
                                  {"B", "Next radio station"},
@@ -69881,15 +72705,15 @@ static const KeySheet &keySheet(int g) {
   static const KeySheet S[GU_N] = {
       {"ON FOOT",
        IC_WALK,
-       {{"W A S D", "Move"}, {"SHIFT", "Sprint"}, {"SPACE", "Jump"}, {"F", "Take a ride"}, {"G", "Skateboard"}, {"J", "Punch"}, {"M", "Map"}},
+       {{"W A S D", "Move"}, {"SHIFT", "Sprint"}, {"SPACE", "Jump"}, {"H", "Hail / board cab"}, {"F", "Take the wheel"}, {"G", "Skateboard"}, {"J", "Punch"}, {"M", "Map"}},
        {{"MOVE",
          {{"W A S D", "Walk"}, {"SHIFT", "Sprint"}, {"SPACE", "Jump, climb, vault"}, {"X", "Crouch, sneak"}, {"MOUSE", "Look around"}, {"V", "Look back"}}},
-        {"RIDES, SHOPS", {{"F", "Get in, steal it"}, {"G", "Drop the skateboard"}, {"E", "Buy, answer, go in"}}},
+        {"RIDES, SHOPS", {{"H", "Hail / board marked taxi"}, {"F", "Get in, steal it"}, {"G", "Drop the skateboard"}, {"E", "Buy, answer, go in"}}},
         {"FIGHT",
          {{"J", "Punch, swing, fire"},
           {"K", "Kick"},
           {"Q", "Aim, tap: next target"},
-          {"1 2 3 4", "Fists, bat, pistol, SMG"},
+          {"1 - 6", "Fists / bat / pistol / SMG / rifle / RPG"},
           {"CLICK", "Left fires, right aims"}}},
         GAME}},
       {"SKATEBOARD",
@@ -69966,7 +72790,7 @@ static const KeySheet &keySheet(int g) {
        IC_CAR,
        {{"W", "Gas"}, {"S", "Brake"}, {"A D", "Steer"}, {"SPACE", "Handbrake"}, {"F", "Get out"}, {"B", "Radio"}, {"M", "Map"}, {"H", "Horn"}},
        {{"DRIVE", {{"W", "Gas"}, {"S", "Brake, reverse"}, {"A D", "Steer"}, {"SPACE", "Handbrake"}, {"V", "Look back"}, {"MOUSE", "Look around"}}},
-        {"CAR", {{"F", "Get out, bail at speed"}, {"H", "Horn, siren in a patrol car"}, {"R", "Back on the wheels"}, {"C", "Chase, far, hood view"}}},
+        {"CAR", {{"F", "Get out, bail at speed"}, {"H", "Horn, siren in a patrol car"}, {"R", "Back on the wheels"}, {"C", "Chase, far, hood view"}, {"E","Yellow cab: go on or off duty"}, {"ENTER","On duty: accept a rider"}, {"X","On duty: pass a rider"}}},
         DIAL}},
       {"IN THE WATER",
        IC_SWIM,
@@ -69975,7 +72799,9 @@ static const KeySheet &keySheet(int g) {
       {"REPLAY",
        IC_TAPE,
        {{"Z", "New angles"}, {"SPACE", "Back"}},
-       {{"TAPE", {{"Z C", "New camera angles"}, {"SPACE P", "Back to the game"}, {"B", "Music on / off"}, {"TAB", "This list"}}}}}};
+       {{"TAPE", {{"Z C", "New camera angles"}, {"SPACE P", "Back to the game"}, {"B", "Music on / off"}, {"TAB", "This list"}}}}},
+      {"TAXI PASSENGER", IC_CAR, {{"A D","Choose stop"},{"ENTER","Accept fare"},{"SPACE","Skip ride"},{"X","Cancel"}},
+       {{"YELLOW CAB",{{"H","Hail on foot / board the marked cab"},{"A D","Choose a destination"},{"ENTER","Accept the quoted fare"},{"SPACE","Skip the ride"},{"X","Leave / ask the driver to pull over"},{"C","Change camera"},{"Y","Back-seat cinema (during ride)"},{"MOUSE","Look around the cabin"},{"B","Cycle cab radio"}}}, GAME}}};
   return S[g];
 }
 
@@ -70008,7 +72834,7 @@ struct Hud {
   }
   static bool gun() { return hero.weapon >= WP_PISTOL; }
   static int guide(int mode, int veh) {
-    return mode == PM_BOARD  ? GU_BOARD
+    return mode == PM_PASSENGER ? GU_CAB : mode == PM_BOARD  ? GU_BOARD
            : mode == PM_CAR  ? GU_CAR
            : mode == PM_SWIM ? GU_SWIM
            : mode == PM_BIKE ? (veh >= 0 && cars.v[veh].s().cls == VC_BICYCLE ? GU_BMX : GU_MOTO)
@@ -70258,12 +73084,12 @@ struct Hud {
       ink.shade(xr - 65, y, 66, 68, 13, 6, C(0, .45f));
       ink.box(xr - 64, y, 64, 64, 13, C(0xffffff));
       ink.box(xr - 60.5f, y + 3.5f, 57, 57, 10, C(Ink::CAB), C(0xf09a12), 2.2f, C(Ink::NIGHT));
-      static const int ic[] = {IC_FIST, IC_BAT, IC_PISTOL, IC_SMG};
+      static const int ic[WP_N] = {IC_FIST, IC_BAT, IC_PISTOL, IC_SMG, IC_RIFLE, IC_RPG};
       ink.icon(ic[hero.weapon], xr - 32, y + 32, 43, C(Ink::NIGHT));
     }
     if (hero.weapon >= WP_PISTOL) {
       int n = hero.ammo[hero.weapon];
-      ink.text(FN_STEN, 23, xr - 3, y + 62, C(n > 0 ? 0xffffff : Ink::STOP), fmt("%d", n), 1, ol(2.6f, Ink::NIGHT, 1));
+      ink.text(FN_STEN, 23, xr - 3, y + 62, C(sandbox.unlimitedAmmo ? Ink::CAB : n > 0 ? 0xffffff : Ink::STOP), sandbox.unlimitedAmmo ? "INF" : fmt("%d", n), 1, ol(2.6f, Ink::NIGHT, 1));
     }
     // time and money, on a soft shade that keeps them readable over bright signs
     ink.shade(xr - 196, y - 2, 132, 62, 30, 44, C(Ink::NIGHT, .15f));
@@ -70325,6 +73151,14 @@ struct Hud {
                  on ? .06f * sinf(t * 3 + i) : 0);
       }
       y += 34 * heatA;
+    }
+    if (st && gDash.search) {
+      const float w = 144, left = xr - w;
+      ink.plate(left, y, w, 31, .83f, 5);
+      ink.text(FN_CAPS, 12, left + 9, y + 10, C(0x9ec5ff), "POLICE SEARCH");
+      ink.box(left + 9, y + 21, w - 18, 3, 1.5f, C(0x374051));
+      ink.box(left + 9, y + 21, (w - 18) * sat(gDash.searchT), 3, 1.5f, C(0x9ec5ff));
+      y += 36;
     }
     take(xr - 205, 16, 220, y - 12);
     cornerY = y;
@@ -70732,6 +73566,31 @@ struct Hud {
     take(x, y, W_, h);
     return y + h + 9;
   }
+  #include "windows/yellow_shift_hud.inc"
+  // Back-seat meter: a little medallion-yellow housing around an amber LCD,
+  // in the normal left-column flow, above the map and never over a mission objective.
+  float cabMeter(float y) {
+    const auto &b=cabRide;
+    const bool ride=b.phase==CabRide::RIDE, invalid=b.dest.id<0;
+    const float x=28, w=std::min(312.f,ink.W*.42f), h=153;
+    ink.plate(x,y,w,h,.96f,8);
+    ink.box(x,y,w,26,4,C(Ink::CAB));
+    ink.text(FN_CAPS,16,x+12,y+13,C(Ink::NIGHT),"YELLOW CAB  /  02");
+    for(int col=0;col<6;col++) for(int row=0;row<2;row++) if((col+row)%2==0)
+      ink.box(x+w-46+col*6,y+7+row*6,6,6,0,C(Ink::NIGHT));
+    ink.fit(FN_BODY,19,x+12,y+43,C(Ink::PAPER),b.stopRequested?"Next safe curb":b.destinationName,w-24);
+    ink.box(x+9,y+59,w-18,40,4,C(0x171b18));
+    ink.text(FN_CAPS,12,x+16,y+70,C(0xe7b56e),b.stopRequested?"METERED SO FAR":ride?"LOCKED FARE":"QUOTED FARE");
+    ink.text(FN_STEN,22,x+16,y+87,C(0xffcc79),invalid?"--":fmt("$%d",b.stopRequested && b.get()?b.partialFare(*b.get()):b.fare));
+    float right=x+w*.53f; auto *a=b.get();float left=ride&&a?b.quote.left(a->plan[0],a->s):b.metres;
+    ink.text(FN_CAPS,12,right,y+70,C(0xe7b56e),ride?"TO DROP-OFF":"BY ROAD");
+    ink.text(FN_STEN,20,right,y+87,C(0xffcc79),invalid?"NO ROUTE":left>=1000?fmt("%.1f KM",left*.001f):fmt("%d M",(int)std::max(0.f,left)));
+    std::string info=b.msgT>0?b.message:invalid?"No reachable pickup curb at this destination.":
+      b.stopRequested?"Pulling over. Pay for distance ridden.":ride?"Meter locked. Pay on arrival.":b.fare>hero.cash?fmt("Not enough cash: wallet $%ld.",hero.cash):fmt("Wallet $%ld   /   Pay on arrival",hero.cash);
+    ink.fit(FN_BODY,15,x+12,y+113,C(b.msgT>0 || invalid || (!ride && b.fare>hero.cash)?0xffac72:Ink::PAPER),info,w-24);
+    ink.fit(FN_CAPS,16,x+12,y+137,C(Ink::CAB),b.stopRequested?"STOP REQUESTED       Y  Cinema":ride?"X  Stop   SPACE  Skip   Y  Cinema":"A / D  Stop    ENTER  Ride    X  Leave",w-24);
+    take(x,y,w,h);return y+h+9;
+  }
   // A line of advice with the keys drawn in it. done: ticks it off.
   float tip(float y, float dt, const std::string &s, float left, bool done) {
     if (s != tipSeen && !s.empty()) {
@@ -70792,7 +73651,7 @@ struct Hud {
       say(musicSeen ? "MUSIC ON" : "MUSIC OFF", IC_RADIO);
     }
     {
-      const bool dial = (hero.mode == PM_CAR || hero.mode == PM_BIKE) && hero.veh >= 0 && cars.v[hero.veh].s().cls != VC_BICYCLE;
+      const bool dial = cabCinema.dialGen!=0 || ((hero.mode == PM_CAR || hero.mode == PM_BIKE) && hero.veh >= 0 && cars.v[hero.veh].s().cls != VC_BICYCLE);
       gDash.station = dial ? snd.stationName() : "";
       gDash.song = dial ? snd.stationStyle() : "";
     }
@@ -70866,6 +73725,16 @@ struct Hud {
       ink.text(FN_CAPS, 15, X - w * .5f + 38, y + 15.5f, C(Ink::PAPER), toast, -1, f);
       take(X - w * .5f, y, w, 30);
       y += 38;
+    }
+    if (gDash.driverCueT > 0) {
+      const char *label = gDash.passengerCue ? (gDash.driverStopped?"PASSENGER DOWN":"PASSENGER HIT") :
+                                                (gDash.driverStopped?"DRIVER DOWN":"DRIVER HIT");
+      const float w = ink.width(FN_CAPS, 14, label) + 32;
+      Ink::Dim a(ink, sat(gDash.driverCueT * 4));
+      ink.plate(X - w * .5f, y, w, 27, .82f, 5);
+      ink.text(FN_CAPS, 14, X, y + 13, C(Ink::CAB), label, 0);
+      take(X - w * .5f, y, w, 27);
+      y += 33;
     }
     if (wantT < 2.4f && !hero.busted && !hero.dead) {
       float a = sat(wantT * 8) * sat((2.4f - wantT) * 3);
@@ -71168,7 +74037,8 @@ struct Hud {
       bool done = false;
       std::string line;
       float left = 1;
-      if (wait)
+      if (cabRide.phase!=CabRide::OFF && !cabRide.label.empty()) line=cabRide.label;
+      else if (wait)
         line.clear();
       else if (gDash.tipT > 0) {
         gDash.tipT -= dt;
@@ -71178,7 +74048,9 @@ struct Hud {
         line = coach(k, s, dt, done);
         if (line.empty() && !over) line = teach(k, s, dt, done);
       }
-      y = tip(y, dt, line, left, done);
+      if(cabRide.phase==CabRide::METER || cabRide.phase==CabRide::RIDE) y=cabMeter(y);
+      else if(missions.cur==Missions::TAXI)y=yellowMeter(y);
+      else y = tip(y, dt, line, left, done);
       float age = (float)(k.tick - k.last.t1) / 120;
       if (age > .15f && k.last.valid && k.last.t1 != promptOf) {
         promptOf = k.last.t1;
@@ -71209,6 +74081,12 @@ struct Hud {
     if (stripA > .02f) {
       Ink::Dim d(ink, stripA);
       std::vector<KeyRow> row = keySheet(g).brief;
+      if (g == GU_CAB) {
+        if (s.cabBoarding) row={{"X","Cancel boarding"}};
+        else if(cabRide.phase==CabRide::RIDE && cabRide.stopRequested) row={{"C","Camera"},{"Y","Back-seat cinema"},{"B","Radio"}};
+        else if(cabRide.phase==CabRide::RIDE) row={{"X","Request stop"},{"SPACE","Skip ride"},{"Y","Cinema"},{"C","Camera"},{"B","Radio"}};
+        else if(cabRide.phase==CabRide::METER) row={{"A D","Choose stop"},{"ENTER","Accept fare"},{"X","Leave cab"}};
+      }
       if (g == GU_FOOT && hero.weapon)
         for (size_t i = 0; i < row.size(); i++)
           if (!strcmp(row[i].d, "Punch")) {
@@ -71216,6 +74094,11 @@ struct Hud {
             if (gun()) row.insert(row.begin() + (long)i + 1, {"Q", "Aim"});
             break;
           }
+      if(g==GU_CAR && s.veh>=0 && cars.v[s.veh].kind==VK_CAB && missions.cur<0)
+        row={{"W A S D","Drive"},{"E","Taxi shift"},{"H","Horn"},{"F","Get out"},{"M","Map"}};
+      if(g==GU_CAR && missions.cur==Missions::TAXI)
+        row=missions.st==YellowShift::OFFER?std::vector<KeyRow>{{"ENTER","Take fare"},{"X","Pass"},{"M","Map"},{"E","Off duty"}}:
+           std::vector<KeyRow>{{"W A S D","Drive"},{"H","Horn"},{"M","Map"},{"E","Off duty"}};
       if (g == GU_CAR && s.veh >= 0 && cars.v[s.veh].kind == VK_POLICE)
         for (auto &r : row)
           if (!strcmp(r.d, "Horn")) r.d = "Siren";
@@ -71226,7 +74109,7 @@ struct Hud {
       Ink::Dim calm(ink, 1 - helpA);
       yb -= talk(yb, dt);
       int nv = missions.pull >= 0 && missions.reach(missions.pull) ? missions.pull : player.nearVeh;
-      bool ride = nv >= 0 && nv < VEH_MAX && cars.v[nv].on && (s.mode == PM_FOOT || s.mode == PM_BOARD || s.mode == PM_SWIM) && !over;
+      bool ride = !(cabRide.phase==CabRide::PICKUP && nv==cabRide.slot() && cabRide.ready) && nv >= 0 && nv < VEH_MAX && cars.v[nv].on && (s.mode == PM_FOOT || s.mode == PM_BOARD || s.mode == PM_SWIM) && !over;
       if (ride) {
         rideName = cars.v[nv].s().name;
         stealing = cars.v[nv].driver > 0;
@@ -72365,6 +75248,9 @@ struct SaveOut {
   }
   template <class T>
   void row(const char *k, T *v, int n, double, double) {
+    // Preserve the previous build's byte-identical normal checkpoint until a
+    // new weapon actually has a reserve: a four-slot save is valid v1 data.
+    if (!strcmp(k,"ammo") && n == WP_N && v[WP_RIFLE] == 0 && v[WP_RPG] == 0) n = WP_SMG+1;
     std::string o;
     for (int i = 0; i < n; i++) o += " " + say(v[i]);
     put(k, o);
@@ -72405,6 +75291,7 @@ struct SaveIn {
   template <class T>
   void row(const char *k, T *v, int n, double lo, double hi) {
     if (!mine(k)) return;
+    if (!strcmp(k,"ammo") && n == WP_N) v[WP_RIFLE]=v[WP_RPG]=0;
     double q;
     for (int i = 0; i < n && next(q); i++) v[i] = (T)std::max(lo, std::min(hi, q));
   }
@@ -72441,12 +75328,16 @@ struct Saves {
   }  // result: 1 written, 2 not
 
   static std::string folder() {
+#ifdef _WIN32
+    const char* local=std::getenv("LOCALAPPDATA"); return local ? (std::string(local)+"/GRIDLOCK 02") : "";
+#else
     const char *h = getenv("HOME");
     if (!h || *h != '/') {
       const passwd *w = getpwuid(getuid());
       h = w ? w->pw_dir : nullptr;
     }
     return h && *h == '/' ? std::string(h) + "/Library/Application Support/GRIDLOCK 02" : "";
+#endif
   }
   static std::string text(SaveData d) {
     SaveOut o;
@@ -72480,6 +75371,13 @@ struct Saves {
   }
   static bool write(const std::string &dir, const char *name, const std::string &s) {
     if (dir.empty()) return false;
+#ifdef _WIN32
+    std::error_code ec;std::filesystem::create_directories(dir,ec);if(ec)return false;
+    auto dst=std::filesystem::path(dir)/name,tmp=dst;tmp+=L".tmp."+std::to_wstring(GetCurrentProcessId());
+    FILE*f=_wfopen(tmp.c_str(),L"wb");if(!f)return false; bool ok=fwrite(s.data(),1,s.size(),f)==s.size()&&fflush(f)==0&&_commit(_fileno(f))==0;
+    ok=fclose(f)==0&&ok; if(ok)ok=MoveFileExW(tmp.c_str(),dst.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+    if(!ok)std::filesystem::remove(tmp,ec);return ok;
+#else
     for (size_t i = 1; i <= dir.size(); i++)
       if (i == dir.size() || dir[i] == '/') mkdir(dir.substr(0, i).c_str(), 0755);
     const std::string to = dir + "/" + name, tmp = to + "." + std::to_string(getpid());
@@ -72497,6 +75395,7 @@ struct Saves {
     ok = !close(f) && ok && !rename(tmp.c_str(), to.c_str());
     if (!ok) unlink(tmp.c_str());
     return ok;
+#endif
   }
   // At the start: looks for a game to go on with and takes over its options. A file that is no save is put aside, and of one that does not come back word for
   // word (damaged, edited, from another version) there is a copy.
@@ -72533,6 +75432,47 @@ struct Saves {
     last = text(held);
     lastIdle.clear();
     options();
+    R.setResolution(readResolution());
+    fx.setBlood(readBlood());
+  }
+  // A graphics preference is independent of play progress and can be saved on the title screen.
+  WorldResolution readResolution() const {
+    if (dir.empty()) return WORLD_AUTO;
+#ifdef _WIN32
+    FILE *f = _wfopen((std::filesystem::path(dir) / "graphics.txt").c_str(), L"rb");
+#else
+    FILE *f = fopen((dir + "/graphics.txt").c_str(), "rb");
+#endif
+    if (!f) return WORLD_AUTO;
+    char line[64] = {};
+    const bool read = fgets(line, sizeof(line), f) != nullptr;
+    fclose(f);
+    if (!read) return WORLD_AUTO;
+    line[strcspn(line, "\r\n")] = '\0';
+    for (int i = 0; i < WORLD_N; i++)
+      if (std::string("world_resolution ") + WORLD_PRESETS[i].key == line) return (WorldResolution)i;
+    return WORLD_AUTO;
+  }
+  bool setResolution(WorldResolution mode) {
+    R.setResolution(mode);
+    return off || write(dir, "graphics.txt", std::string("world_resolution ") + WORLD_PRESETS[mode].key + "\n");
+  }
+  // Accessibility/display preference only. Existing graphics and career files remain byte-compatible.
+  bool readBlood() const {
+    if (dir.empty()) return true;
+#ifdef _WIN32
+    FILE *f=_wfopen((std::filesystem::path(dir)/"effects.txt").c_str(),L"rb");
+#else
+    FILE *f=fopen((dir+"/effects.txt").c_str(),"rb");
+#endif
+    if(!f)return true;
+    char line[64]{};const bool ok=fgets(line,sizeof(line),f)!=nullptr;fclose(f);
+    if(ok)line[strcspn(line,"\r\n")]='\0';
+    return !ok || strcmp(line,"blood_effects off")!=0;
+  }
+  bool setBlood(bool enable) {
+    fx.setBlood(enable);
+    return off || write(dir,"effects.txt",enable?"blood_effects on\n":"blood_effects off\n");
   }
   SaveData take() const;
   void keep(SaveData &d) const;
@@ -72554,7 +75494,27 @@ struct Saves {
   }
 
   // Hands a new text to the pen unless nothing has changed; false while the pen is still busy. Time that passes is no change.
+  // Snapshot clean progress synchronously, before touching any cheat state. Respect
+  // the normal new-game grace period when there's a previous career on disk.
+  bool checkpointForSandbox() {
+    if (sandbox.active || off) return true;
+    if (pen.joinable()) pen.join();
+    const int prior = result.exchange(0);
+    if (prior == 2) { lost = true; last.clear(); }
+    else if (prior == 1) lost = false;
+    if (!on) return true;
+    SaveData clean = take();
+    if (!ours && clean.secs <= 60) return true;
+    const std::string blob = text(clean);
+    if (lost || blob != last) {
+      if (!write(dir, "save.txt", blob)) { lost = true; return false; }
+      ++writes;
+      held = clean; last = blob; ours = true; lost = false;
+    }
+    return true;
+  }
   bool put(bool loud_) {
+    if (sandbox.active) return true;
     if (busy) return false;
     const SaveData d = take();
     SaveData i = d;
@@ -72577,7 +75537,7 @@ struct Saves {
   }
   // Once a picture while he plays: anything worth telling is written half a second later, the rest once a minute.
   void step(float dt) {
-    if (off) return;
+    if (off || sandbox.active) return;
     if (!on) start(ours);
     markT += dt;
     if (const int r = result.exchange(0)) {
@@ -72606,6 +75566,7 @@ struct Saves {
   void quit() {
     if (off) return;
     if (pen.joinable()) pen.join();
+    if (sandbox.active) { off = true; return; }
     if (result.exchange(0) == 2) last.clear();
     SaveData d = held;
     if (on && (ours || take().secs > 60)) d = take();
@@ -72624,7 +75585,7 @@ struct Saves {
            (s < 3600 ? fmt(",  %d min", std::max(1, s / 60)) : fmt(",  %d h %d min", s / 3600, s / 60 % 60));
   }
   void mark() const {  // a small tape under the bars at the upper right
-    if (markT > 1.9f || missions.talking()) return;
+    if (sandbox.active || markT > 1.9f || missions.talking()) return;
     Ink::Dim d(ink, .85f * sat(markT * 6) * sat((1.9f - markT) * 2.5f));
     const float x = ink.W - 28, y = hud.cornerY + 14, w = ink.width(FN_CAPS, 12.5f, "SAVED", .06f);
     Ink::Fx f = Hud::ol(1.8f);
@@ -72694,7 +75655,7 @@ struct Tally {  // since the game was started
 };
 
 struct Front {
-  enum Page { HOME, KEYS, OPTIONS, STATS, CHART } page = HOME;
+  enum Page { HOME, KEYS, OPTIONS, STATS, CHART, CHEATS } page = HOME;
   int sel = 0, opt = 0, tab = GU_FOOT;
   float t = 0, pageT = 0;
   bool quit = false, title = true, direct = false, asked = false;
@@ -72782,44 +75743,189 @@ struct Front {
     h = fmodf(h + 24, 24.f);
     return h < 5 ? 6 : h < 7.5f ? 0 : h < 11 ? 1 : h < 14 ? 2 : h < 17.6f ? 3 : h < 19.6f ? 4 : h < 23 ? 5 : 6;
   }
+  enum Option { OPT_RESOLUTION, OPT_MUSIC, OPT_SHAKE, OPT_INVERT, OPT_MOUSE, OPT_HOUR, OPT_WEATHER, OPT_BLOOD, OPT_N };
+  bool graphicsSaved = true;
   void option(int i, int d) {
     static const float H[] = {6.2f, 9, 12.5f, 16, 18.4f, 21.3f, .5f};
     if (!d) d = 1;
     tick_(d > 0 ? 1.8f : 1.5f);
     switch (i) {
-      case 0:
+      case OPT_RESOLUTION:
+        graphicsSaved = saves.setResolution((WorldResolution)((R.resolution + d + WORLD_N) % WORLD_N));
+        break;
+      case OPT_MUSIC:
         snd.music = !snd.music;
         break;
-      case 1:
+      case OPT_SHAKE:
         shake = !shake;
         break;
-      case 2:
+      case OPT_INVERT:
         invert = !invert;
         break;
-      case 3:
+      case OPT_MOUSE:
         gain = (gain + d + 5) % 5;
         break;
-      case 4: {
+      case OPT_HOUR: {
         float &h = title ? startHour : gEnv.hour;
         h = H[(dayPart(h) + d + 7) % 7];
       } break;
-      case 5:
+      case OPT_BLOOD:
+        graphicsSaved=saves.setBlood(!fx.bloodOn);
+        break;
+      case OPT_WEATHER:
         sky = (sky + d + 4) % 4;
         break;
     }
   }
-  static const int OPT_N = 6;
   std::string optValue(int i) const {
     static const char *D[] = {"DAWN", "MORNING", "NOON", "AFTERNOON", "GOLDEN HOUR", "NIGHT", "MIDNIGHT"}, *S[] = {"AS IT COMES", "CLEAR", "RAIN", "FOG"},
                       *G[] = {"SLOW", "EASY", "NORMAL", "QUICK", "FAST"};
-    return i == 0   ? snd.music ? "ON" : "OFF"
-           : i == 1 ? shake ? "ON" : "OFF"
-           : i == 2 ? invert ? "ON" : "OFF"
-           : i == 3 ? G[gain]
-           : i == 4 ? D[dayPart(title ? startHour : gEnv.hour)]
-                    : S[sky];
+    switch (i) {
+      case OPT_RESOLUTION: return WORLD_PRESETS[R.resolution].label;
+      case OPT_BLOOD: return fx.bloodOn ? "ON" : "OFF";
+      case OPT_MUSIC: return snd.music ? "ON" : "OFF";
+      case OPT_SHAKE: return shake ? "ON" : "OFF";
+      case OPT_INVERT: return invert ? "ON" : "OFF";
+      case OPT_MOUSE: return G[gain];
+      case OPT_HOUR: return D[dayPart(title ? startHour : gEnv.hour)];
+      default: return S[sky];
+    }
   }
 
+  // ---- Side A: a private, no-save single-player sandbox ----
+  enum Cheat { CH_GUNS, CH_AMMO, CH_HEAL, CH_GOD, CH_STAMINA, CH_CASH, CH_STARS, CH_CLEAR, CH_N };
+  struct CheatLine { int icon; const char *name, *detail; };
+  static const CheatLine &cheatLine(int id) {
+    static const CheatLine row[CH_N] = {
+      {IC_PISTOL, "All weapons", "Unlock the full kit, including Switchback rifle and Comet RPG. Keys 1-6 equip."},
+      {IC_SMG, "Infinite ammo", "Fire owned guns without spending a round, even from an empty reserve."},
+      {IC_HEART, "Refill health & armor", "Restore health, armor and stamina immediately."},
+      {IC_SHIELD, "God mode", "Ignore player damage. Arrests and mission rules still apply."},
+      {IC_WALK, "Infinite stamina", "Sprint and swim without tiring out."},
+      {IC_CASH, "Add $1,000", "Add one thousand dollars to your temporary sandbox wallet."},
+      {IC_STAR, "Wanted level", "A/D or the arrows set 0 to 5 stars. Jobs can still change your heat."},
+      {IC_COP, "Clear wanted", "Clear your wanted stars, pending reports and the current search."}
+    };
+    return row[id];
+  }
+  std::string cheatValue(int id) const {
+    switch (id) {
+      case CH_GUNS: return "GRANT KIT";
+      case CH_AMMO: return sandbox.unlimitedAmmo ? "ON" : "OFF";
+      case CH_HEAL: return "REFILL";
+      case CH_GOD: return sandbox.invulnerable ? "ON" : "OFF";
+      case CH_STAMINA: return sandbox.endlessStamina ? "ON" : "OFF";
+      case CH_CASH: return "+ $1,000";
+      case CH_STARS: return fmt("%d / 5", hero.stars());
+      default: return "CLEAR";
+    }
+  }
+  int cheatPrompt = -1, cheatDir = 1;
+  float cheatMinus = 0, cheatMid = 0;
+  std::string cheatMsg;
+  void runCheat(int id, int dir) {
+    switch (id) {
+      case CH_GUNS:
+        for (int k = 0; k < WP_N; ++k) hero.has[k] = true;
+        hero.ammo[WP_PISTOL] = std::max(hero.ammo[WP_PISTOL], 120);
+        hero.ammo[WP_SMG] = std::max(hero.ammo[WP_SMG], 300);
+        hero.ammo[WP_RIFLE] = std::max(hero.ammo[WP_RIFLE], 180);
+        hero.ammo[WP_RPG] = std::max(hero.ammo[WP_RPG], 12);
+        if (hero.weapon < WP_PISTOL) hero.weapon = WP_PISTOL;
+        cheatMsg = "Kit issued. On foot: 5 Switchback rifle, 6 Comet RPG."; break;
+      case CH_AMMO:
+        sandbox.unlimitedAmmo = !sandbox.unlimitedAmmo;
+        cheatMsg = sandbox.unlimitedAmmo ? "Infinite ammo on. Your reserve is kept intact." : "Infinite ammo off. Normal ammo consumption restored."; break;
+      case CH_HEAL:
+        hero.hp = hero.armor = hero.stamina = 1; player.windedT = 0;
+        cheatMsg = "Health, armor and stamina restored."; break;
+      case CH_GOD:
+        sandbox.invulnerable = !sandbox.invulnerable;
+        cheatMsg = sandbox.invulnerable ? "God mode on. Player damage disabled." : "God mode off. Player damage restored."; break;
+      case CH_STAMINA:
+        sandbox.endlessStamina = !sandbox.endlessStamina;
+        if (sandbox.endlessStamina) { hero.stamina = 1; player.windedT = 0; }
+        cheatMsg = sandbox.endlessStamina ? "Infinite stamina on." : "Infinite stamina off."; break;
+      case CH_CASH:
+        hero.cash = std::min(999999999L, std::min(hero.cash, 999999999L) + 1000L);
+        cheatMsg = "Sandbox wallet: $" + commas(hero.cash); break;
+      case CH_STARS: {
+        const int n = (std::max(0, std::min(5, hero.stars())) + (dir < 0 ? 5 : 1)) % 6;
+        if (!n) police.clear();
+        else { hero.heat = (float)n; police.spotted(); }
+        cheatMsg = fmt("Wanted level set to %d of 5.", n);
+      } break;
+      case CH_CLEAR:
+        police.clear(); cheatMsg = "Search ended. You have no wanted stars."; break;
+    }
+    tick_(1.9f);
+  }
+  void requestCheat(int id, int dir) {
+    if (hero.dead || hero.busted) { cheatMsg = "Wait for the respawn before applying cheats."; tick_(.8f); return; }
+    if (!sandbox.active) { cheatPrompt = id; cheatDir = dir; tick_(1.4f); return; }
+    runCheat(id, dir);
+  }
+  void drawCheats() {
+    // All coordinates are in the native-resolution 720-high HUD canvas; the
+    // world-resolution setting does not reduce type or hit-target clarity.
+    const float w = std::max(1.f, std::min(816.f, ink.W - 32)), x = (ink.W - w) * .5f, y = 52;
+    const float pad = std::min(34.f, w * .045f), l = x + pad, r = x + w - pad;
+    const float vw = std::min(157.f, w * .30f), vx = r - vw, fs = w < 520 ? 17.f : 21.f;
+    ink.box(0, 0, ink.W, ink.H, 0, C(Ink::NIGHT, .67f));
+    ink.shade(x, y, w, 600, 13, 16, C(0x000000, .65f));
+    ink.box(x, y, w, 600, 13, C(0x171820), C(0x101118), 1.6f, C(0x575361));
+    ink.box(x + 2, y + 3, w - 4, 5, 2, C(Ink::CAB));
+    ink.fit(FN_CAPS, 14, l, y + 29, C(Ink::CAB), "GRIDLOCK '02   /   STREET LAB", std::max(1.f, w * .64f));
+    ink.text(FN_STEN, std::min(45.f, w * .12f), l, y + 65, C(Ink::PAPER), "CHEAT MENU");
+    const float bw = std::min(114.f, .26f * w);
+    ink.box(r-bw, y+40, bw, 30, 5, C(0x292a34));
+    ink.fit(FN_CAPS, 15, r-bw*.5f, y+55, C(Ink::PAPER), "ESC / BACK", std::max(1.f,bw-10), 0);
+    spots.push_back({r-bw,y+38,bw,35,99});
+    ink.checkRow(l, y+96, w - 2*pad, 3.2f, .8f);
+    ink.fit(FN_CAPS, 13, l, y+117, C(sandbox.active?Ink::GO:Ink::DUST),
+            sandbox.active ? "SANDBOX LIVE   /   CAREER SAVE LOCKED" : "PREVIEW   /   NO CHEATS ACTIVE", w-2*pad);
+    cheatMinus = vx; cheatMid = vx + vw*.5f;
+    for (int i=0; i<CH_N; ++i) {
+      const auto &line=cheatLine(i); const bool on=i==opt;
+      const float yy=y+151+42*i;
+      if(on) {
+        ink.box(l-8, yy-19, r-l+16, 38, 6, C(0x30303a));
+        ink.box(l-8, yy-14, 3.5f, 28, 1, C(Ink::CAB));
+      } else ink.box(l, yy+20, r-l, 1, 0, C(0x32313a,.62f));
+      const bool icons=w>410; const float lx=l+(icons?37.f:4.f);
+      if(icons) ink.icon(line.icon,l+14,yy,22,C(on?Ink::CAB:0xbab5bf));
+      ink.fit(FN_BODY, fs, lx, yy, C(Ink::PAPER), line.name, std::max(1.f,vx-lx-12));
+      const std::string value=cheatValue(i);
+      const bool live=value=="ON"; const bool stars=i==CH_STARS;
+      const unsigned bg=live?0x337159:on?Ink::CAB:0x282931;
+      const unsigned fg=live?0xf0ffec:on?Ink::NIGHT:0xcecbd1;
+      ink.box(vx,yy-14,vw,28,5,C(bg));
+      ink.fit(FN_CAPS,16,vx+vw*.5f,yy+.5f,C(fg),value,std::max(1.f,vw-(stars?34:10)),0);
+      if(stars && vw>=66) for(float side:{-1.f,1.f}) ink.icon(IC_CHEV,vx+vw*.5f+side*(vw*.5f-12),yy,10,C(fg),Ink::Fx(),side*PI/2);
+      spots.push_back({l-8,yy-20,r-l+16,40,800+i});
+    }
+    ink.box(l-6,y+485,r-l+12,82,6,C(0x202129));
+    ink.fit(FN_CAPS,13,l+6,y+505,C(Ink::CAB),cheatMsg.empty()?"FIELD NOTE":"FEEDBACK",r-l-16);
+    ink.fit(FN_BODY,17,l+6,y+533,C(Ink::PAPER),cheatMsg.empty()?cheatLine(opt).detail:cheatMsg,r-l-16);
+    ink.fit(FN_BODY,14,l,y+582,C(0xc5c1c9),sandbox.active?"Sandbox progress is temporary. Restart to return to your career.":"Browsing does not affect your save. First use asks for confirmation.",r-l);
+    ink.fit(FN_CAPS,15,ink.W*.5f,ink.H-34,C(Ink::PAPER),"UP/DOWN: SELECT     ENTER: APPLY     MOUSE: CLICK     F2: RESUME",w,0,Hud::ol(1.6f));
+    if (cheatPrompt >= 0) {
+      spots.clear();
+      ink.box(0,0,ink.W,ink.H,0,C(0x080810,.77f));
+      const float mx=x+std::min(60.f,w*.055f), mw=w-2*(mx-x), my=236, mp=std::min(25.f,mw*.04f);
+      ink.box(mx,my,mw,218,10,C(0x23232c),C(0x191920),2,C(Ink::CAB));
+      ink.fit(FN_CAPS,14,mx+mp,my+25,C(Ink::CAB),"FIRST USE   /   CAREER PROTECTION",mw-2*mp);
+      ink.fit(FN_STEN,32,mx+mp,my+62,C(Ink::PAPER),"START A SANDBOX?",mw-2*mp);
+      ink.fit(FN_BODY,17,mx+mp,my+99,C(Ink::PAPER),"Your career is checkpointed before the cheat is applied.",mw-2*mp);
+      ink.fit(FN_BODY,17,mx+mp,my+125,C(Ink::PAPER),"Nothing after that is saved. Restart to return to your career.",mw-2*mp);
+      const float b=(mw-2*mp-10)*.5f, l2=mx+mp, l3=l2+b+10;
+      ink.box(l2,my+158,b,39,5,C(Ink::CAB));
+      ink.fit(FN_CAPS,16,l2+b*.5f,my+177,C(Ink::NIGHT),"ENTER / START",b-8,0);
+      ink.box(l3,my+158,b,39,5,C(0x393941));
+      ink.fit(FN_CAPS,16,l3+b*.5f,my+177,C(Ink::PAPER),"ESC / CANCEL",b-8,0);
+      spots.push_back({l2,my+158,b,39,898}); spots.push_back({l3,my+158,b,39,899});
+    }
+  }
   // ---- handling. Returns what the game should do ----
   enum Act { NOTHING, RESUME };
   struct Spot {
@@ -72830,7 +75936,7 @@ struct Front {
   std::vector<std::pair<const char *, int>> items() const {
     if (!title)
       return {{"RESUME", 0}, {"MAP", 1},     {"CONTROLS", 2},
-              {"STATS", 3},  {"OPTIONS", 4}, {!asked ? "QUIT" : saves.lost ? "QUIT AND LOSE IT?" : "SAVE AND QUIT?", 5}};
+              {"STATS", 3},  {"OPTIONS", 4}, {"CHEATS", 8}, {!asked ? "QUIT" : sandbox.active ? "LEAVE SANDBOX?" : saves.lost ? "QUIT AND LOSE IT?" : "SAVE AND QUIT?", 5}};
     if (saves.held.begun()) return {{"CONTINUE", 6}, {asked ? "START OVER?" : "NEW GAME", 7}, {"CONTROLS", 2}, {"OPTIONS", 4}, {"QUIT", 5}};
     return {{"PLAY", 0}, {"CONTROLS", 2}, {"OPTIONS", 4}, {"QUIT", 5}};
   }
@@ -72840,6 +75946,7 @@ struct Front {
     if (id == 6) return Saves::line(saves.held);
     if (!asked) return "";
     if (id == 7) return "The new game takes the place of the saved one.";
+    if (id == 5 && !title && sandbox.active) return "Temporary session ends. Your career checkpoint stays unchanged.";
     if (id == 5 && !title)
       return saves.lost          ? "The save file cannot be written on this Mac."
              : missions.cur >= 0 ? "The job you are on starts over next time."
@@ -72851,6 +75958,7 @@ struct Front {
     pageT = 0;
     opt = 0;
     asked = false;
+    cheatPrompt = -1; cheatMsg.clear();
     if (p == KEYS) tab = title ? GU_FOOT : hud.guide(hero.mode, hero.veh) % GU_N;
   }
   void openPause() {
@@ -72883,8 +75991,37 @@ struct Front {
          esc = in.hit[K_PAUSE] || (page != HOME && page != CHART && in.hit[K_HELP]);
     int dy = in.hit[K_DOWN] - in.hit[K_UP], dx = in.hit[K_RIGHT] - in.hit[K_LEFT];
     Act act = NOTHING;
-    if (in.hit[K_MUSIC]) option(0, 1);
+    if (in.hit[K_MUSIC]) option(OPT_MUSIC, 1);
     int at = over();
+    if (!title && in.hit[K_CHEATS]) {
+      if (page == CHEATS) { cheatPrompt = -1; return RESUME; }
+      direct = true; go(CHEATS); tick_(); return NOTHING;
+    }
+    if (page == CHEATS) {
+      if (cheatPrompt >= 0) {
+        if (esc || (ck && at == 899)) { cheatPrompt = -1; cheatMsg = "Cancelled. Your career is still live."; tick_(1.2f); }
+        else if (ok || (ck && at == 898)) {
+          const int id = cheatPrompt, dir = cheatDir;
+          cheatPrompt = -1;
+          if (!saves.checkpointForSandbox()) { cheatMsg = "Checkpoint could not be saved. No cheat applied."; tick_(.8f); }
+          else { sandbox.active = true; runCheat(id, dir); }
+        }
+        return NOTHING;
+      }
+      if (esc || (ck && at == 99)) {
+        tick_(1.2f);
+        if (direct) return RESUME;
+        go(HOME); return NOTHING;
+      }
+      if (dy) { opt = (opt + dy + CH_N) % CH_N; cheatMsg.clear(); tick_(); }
+      if (mv && at >= 800 && at < 800 + CH_N && opt != at - 800) { opt = at - 800; cheatMsg.clear(); }
+      bool mouseAct = ck && at >= 800 && at < 800 + CH_N;
+      if (mouseAct) opt = at - 800;
+      int delta = dx < 0 ? -1 : 1;
+      if (mouseAct && opt == CH_STARS) delta = mouse.x >= cheatMinus && mouse.x < cheatMid ? -1 : 1;
+      if (ok || mouseAct || (dx && opt == CH_STARS)) requestCheat(opt, delta);
+      return NOTHING;
+    }
     if (page == CHART) {
       if (esc || in.hit[K_METHOD] || in.hit[K_HELP]) {
         tick_(1.3f);
@@ -72940,6 +76077,10 @@ struct Front {
             break;
           case 4:
             go(OPTIONS);
+            break;
+          case 8:
+            direct = false;
+            go(CHEATS);
             break;
           case 6:
             saves.resume();
@@ -73058,6 +76199,7 @@ struct Front {
   void draw(const Snap &s, float dt) {
     const float W_ = ink.W, H = ink.H;
     spots.clear();
+    if (page == CHEATS) { drawCheats(); return; }
     if (page == CHART) {
       chart.big(s, dt);
       return;
@@ -73070,10 +76212,11 @@ struct Front {
       ink.box(0, 0, W_, H, 0, C(Ink::NIGHT, .40f));
       ink.side(0, 0, W_ * .75f, H, C(Ink::NIGHT, .72f), C(Ink::NIGHT, 0));
     }
-    const float bx = 392, bw = std::min(W_ - bx - 44, 900.f), by = title ? 262 : 160,
-                bh = std::min(H - by - 74, page == OPTIONS ? 98 + OPT_N * 48 - 14.f
-                                           : page == STATS ? 404.f
-                                                           : 999.f);
+    const bool compactOptions = page == OPTIONS && W_ < 980;
+    const float bx = compactOptions ? std::min(24.f, W_ * .04f) : 392,
+                bw = std::min(W_ - bx - (compactOptions ? bx : 44.f), 900.f),
+                by = title ? (page == OPTIONS ? 218.f : 262.f) : 160.f,
+                bh = std::min(H - by - 70, page == OPTIONS ? 430.f : page == STATS ? 404.f : 999.f);
     if (title) {
       float z = std::min(142.f, W_ * .105f);
       if (page == HOME) {
@@ -73083,10 +76226,10 @@ struct Front {
         ink.text(FN_CAPS, 19, 70, 152 + z * .60f + 42, C(Ink::PAPER, smooth(.9f, 1.3f, t)), "MIDTOWN MANHATTAN.  ANY SET OF WHEELS.", -1, f);
       } else
         logo(66, 104, z * .72f, 9);
-      column(74, page == HOME ? 356 : 300, 1);
+      if (!compactOptions) column(74, page == HOME ? 356 : 300, 1);
     } else {
       header(page == HOME ? "PAUSED" : page == KEYS ? "CONTROLS" : page == STATS ? "STATS" : "OPTIONS", 66, 88);
-      column(74, 200, 1);
+      if (!compactOptions) column(74, 200, 1);
     }
     if (page == HOME) {
       foot({{"W S", "Choose"}, {"ENTER", "Select"}, title ? KeyRow{"MOUSE", "Works too"} : KeyRow{"ESC", "Back to the street"}});
@@ -73111,7 +76254,8 @@ struct Front {
     if (page == KEYS)
       foot({{"A D", "Other vehicles"}, {"ESC", "Back"}});
     else if (page == OPTIONS)
-      foot({{"W S", "Choose"}, {"A D", "Change"}, {"ESC", "Back"}});
+      ink.fit(FN_BODY, 16, W_ * .5f, H - 36, C(Ink::PAPER),
+              "W/S: choose   A/D or Enter: change   Esc: back   Mouse: click arrows", std::max(1.f, W_ - 24), 0, Hud::ol(1.6f));
     else
       foot({{"ESC", "Back"}});
   }
@@ -73132,23 +76276,35 @@ struct Front {
     Hud::list(tab, x + 26, y + 84, w - 50, h - 92, z);
   }
   void options(float x, float y, float w) {
-    static const char *N[OPT_N] = {"Music", "Camera shake", "Invert look", "Mouse speed", "Time of day", "Weather"};
-    static const int I[OPT_N] = {IC_RADIO, IC_TAPE, IC_CHEV, IC_ARROW, IC_SUN, IC_RAIN};
-    ink.text(FN_STEN, 25, x + 28, y + 32, C(Ink::CAB), "HOW YOU LIKE IT");
-    ink.checkRow(x + 22, y + 56, w - 44, 3.6f, .85f);
-    const float vw = 236, vx = x + w - vw - 30;
+    static const char *N[OPT_N] = {"3D resolution", "Music", "Camera shake", "Invert look", "Mouse speed", "Time of day", "Weather", "Blood effects"};
+    static const int I[OPT_N] = {IC_WRENCH, IC_RADIO, IC_TAPE, IC_CHEV, IC_ARROW, IC_SUN, IC_RAIN, IC_HEART};
+    const float pad = std::min(26.f, w * .045f);
+    ink.fit(FN_STEN, 25, x + pad, y + 30, C(Ink::CAB), "HOW YOU LIKE IT", std::max(1.f, w - 112 - pad));
+    ink.checkRow(x + pad, y + 51, w - 2 * pad, 3.6f, .85f);
+    const float vw = std::min(256.f, w * .48f), vx = x + w - vw - pad, iconX = x + pad + 12.f;
+    const float lx = w >= 390 ? iconX + 28.f : x + pad;
+    const float arrow = std::min(15.f, vw * .15f);
     valueX = vx + vw * .5f;
     for (int i = 0; i < OPT_N; i++) {
-      float yy = y + 98 + i * 48;
-      bool on = i == opt;
-      if (on) ink.box(x + 18, yy - 21, w - 36, 42, 8, C(0x34313b));
-      ink.icon(I[i], x + 46, yy, 23, C(on ? Ink::CAB : Ink::PAPER));
-      ink.text(FN_BODY, 21, x + 74, yy, C(Ink::PAPER), N[i]);
+      const float yy = y + 77 + i * 37;
+      const bool on = i == opt;
+      if (on) ink.box(x + pad * .60f, yy - 17, w - pad * 1.20f, 34, 8, C(0x34313b));
+      if (w >= 390) ink.icon(I[i], iconX, yy, 21, C(on ? Ink::CAB : Ink::PAPER));
+      ink.fit(FN_BODY, 21, lx, yy, C(Ink::PAPER), N[i], std::max(1.f, vx - lx - 8));
       ink.box(vx, yy - 15, vw, 30, 6, C(on ? Ink::CAB : 0x24222a));
-      ink.text(FN_CAPS, 17, vx + vw * .5f, yy + .5f, C(on ? Ink::NIGHT : Ink::PAPER), optValue(i), 0);
-      for (float s : {-1.f, 1.f}) ink.icon(IC_CHEV, vx + vw * .5f + s * (vw * .5f - 15), yy, 12, C(on ? Ink::NIGHT : Ink::DUST), Ink::Fx(), s * PI / 2);
-      spots.push_back({x + 18, yy - 23, w - 36, 46, 200 + i});
+      ink.fit(FN_CAPS, 17, valueX, yy + .5f, C(on ? Ink::NIGHT : Ink::PAPER), optValue(i), std::max(1.f, vw - arrow * 3.f), 0);
+      for (float s : {-1.f, 1.f})
+        ink.icon(IC_CHEV, valueX + s * (vw * .5f - arrow), yy, std::min(12.f, arrow), C(on ? Ink::NIGHT : Ink::DUST), Ink::Fx(), s * PI / 2);
+      spots.push_back({x + pad * .60f, yy - 18, w - pad * 1.20f, 36, 200 + i});
     }
+    const float room = std::max(1.f, w - 2 * pad);
+    ink.fit(FN_BODY, 17, x + pad, y + 374, C(Ink::CAB),
+            fmt("World: %d x %d   /   UI: %d x %d", R.W, R.H, ink.pw, ink.ph), room);
+    const char *hint = !graphicsSaved ? "Could not save this setting. It still applies this session."
+                       : opt==OPT_BLOOD ? "Small red hit flecks and fading surface marks. Does not change damage."
+                       : R.worldLimited ? "GPU limit: using fewer world pixels than requested."
+                                        : WORLD_PRESETS[R.resolution].hint;
+    ink.fit(FN_BODY, 15, x + pad, y + 399, C(Ink::PAPER, .85f), hint, room);
   }
   static std::string miles(double m) { return m * 6.2137e-4 < 10 ? fmt("%.2f mi", m * 6.2137e-4) : fmt("%.1f mi", m * 6.2137e-4); }
   std::vector<std::pair<const char *, std::string>> figures() const {
@@ -73317,6 +76473,22 @@ struct Front {
   // ---- everything flat, once per frame ----
   void paint(bool play, bool tape, const Snap &s, const View &v, float dt, GLuint fb, int pw, int ph) {
     ink.begin(fb, pw, ph);
+    if(play && v.cabInterior) {
+      // Real letterbox, not a squeezed render. Only the film and two matte bars remain.
+      const float bar=roundf(ink.H*.14f);
+      ink.box(0,0,ink.W,bar,0,C(0));ink.box(0,ink.H-bar,ink.W,bar,0,C(0));
+      const float a=smooth(0,.45f,cabCinema.notice)*smooth(0,.30f,cabCinema.time);
+      if(a>.01f || cabRide.stopRequested) {
+        const float y=ink.H-.52f*bar,margin=std::min(32.f,ink.W*.04f);
+        if(cabRide.stopRequested)ink.text(FN_CAPS,16,margin,y,C(Ink::CAB),"PULLING OVER");
+        else {
+          std::string now=!snd.music.load()?"MUSIC OFF":cabCinema.dial==ST_OFF?"RADIO OFF":snd.stationName();
+          ink.fit(FN_CAPS,16,margin,y,C(Ink::CAB,a),now,ink.W*.34f);
+        }
+        if(a>.01f)ink.text(FN_CAPS,15,ink.W-margin,y,C(Ink::PAPER,.87f*a),"MOUSE  Look     B  Radio     X  Stop     Y  Exit",1);
+      }
+      ink.flush();return;
+    }
     if (play) {
       ui.begin(pw, ph);
       player.sight(v);
@@ -73329,6 +76501,12 @@ struct Front {
     if (play && places.dark() > 0) ink.box(0, 0, ink.W, ink.H, 0, Ink::C(0x000000, places.dark()));
     if (play && missions.roll > 5 && !missions.talking()) credits(missions.roll - 5);
     if (play) {
+      if (sandbox.active && !missions.talking() && !hud.help && !hero.dead && !hero.busted) {
+        const float x = ink.W - 28, y = hud.cornerY + 18;
+        ink.box(x - 106, y - 10, 106, 20, 4, C(Ink::NIGHT, .83f));
+        ink.text(FN_CAPS, 12, x - 53, y, C(Ink::CAB), "F2 / SANDBOX", 0);
+        hud.take(x - 106, y - 10, 106, 20);
+      }
       saves.mark();
       hud.ending();
     }
@@ -73367,6 +76545,11 @@ void Saves::options() const {
 void Saves::anew() {
   if (front.startHour == held.hour) front.startHour = SaveData().hour;
   start(false);
+}
+// Only a settled fare asks the normal autosaver for a checkpoint. Preserve the existing
+// first-minute protection for an older career, and never write from a sandbox session.
+static void yellowCheckpoint(){
+  if(!sandbox.active && !saves.off && saves.on && (saves.ours || front.tally.secs>60))saves.due=.5f;
 }
 std::array<long, 10> Saves::marks() const {
   long w = 0;
@@ -73435,6 +76618,7 @@ SaveData Saves::take() const {
   return d;
 }
 void Saves::apply(const SaveData &d) {
+  if(cabRide.phase!=CabRide::OFF) cabRide.clear();  // transient taxi contracts are never persisted
   Missions &M = missions;
   if (hero.mode == PM_ENTER) player.stopEnter();
   if (hero.veh >= 0) {
@@ -73593,7 +76777,7 @@ struct Game {
   }
   // One small thing of every kind in daylight, at night and in the rain, drawn behind the loading picture: the graphics driver finishes a shader when something
   // is first drawn with it, and nobody should meet that pause in the street.
-  void warm(GLuint fb, int pw, int ph, float scale, const std::function<void(float)> &show = [](float) {}) {
+  void warm(GLuint fb, int pw, int ph, const std::function<void(float)> &show = [](float) {}) {
     const Env sky = gEnv;
     const Puddle at = R.pud.empty() ? Puddle{-33, 0, 1, 1} : R.pud[0];
     View v;
@@ -73609,7 +76793,7 @@ struct Game {
       b.quad({at.x, .3f, at.z - 1}, {at.x, .3f, at.z + 1}, {at.x, 2, at.z + 1}, {at.x, 2, at.z - 1});
       if (!one[f].vb) one[f].upload(m);
       show((k + 1.f) / (2 * FM_N));
-      R.resize(std::max(64, (int)(pw * scale)), std::max(64, (int)(ph * scale)));
+      R.resizeWorld(pw, ph);
       gEnv.hour = k < FM_N ? 16 : 21.5f;
       gEnv.rain = gEnv.wet = k < FM_N ? 0 : 1;
       R.insts.clear();
@@ -73642,11 +76826,7 @@ struct Game {
     for (auto &c : R.cs) c = Renderer::Casc();
     R.roofAt = {1e9f, 0, 0};
     R.lastEye = {1e9f, 0, 0};
-    for (bool &q : R.tqOn) q = false;
-    R.gpuMs = 0;
-    R.calm = 0;
-    R.scale = 1;
-    R.lite = false;  // as if nothing had happened
+    R.resetResolutionTiming();  // as if nothing had happened
   }
   // A number that is none spreads to everything it touches. A car or a passer-by who has caught one is gone; the player is put back where he was well a moment
   // ago.
@@ -73692,7 +76872,7 @@ struct Game {
       if (had[c.id] != c.gen) continue;
       c.mission = false;
       if (c.driver == DR_PLAYER) c.driver = DR_NONE;
-      if (c.driver > DR_PLAYER) {
+      if (c.driver > DR_PLAYER && !c.driverDisabled()) {
         c.driver = DR_CIVIL;
         if (traffic.adopt(c.id, true)) continue;
         c.in = VehCtl();
@@ -73702,10 +76882,35 @@ struct Game {
       if (!own) traffic.stray.push_back({c.id, c.gen, gTime});
     }
   }
+  // Covers non-wheel or foot paths (a swim, climb, bail, cutscene or seat transition).
+  void playable() {
+    if (mode == TITLE) return;
+    if (hero.mode == PM_BOARD) {
+      const vec3 d = stopAtCityEdge(sk8.pos, sk8.vel, .31f);
+      if (dot(d, d) > 1e-8f) {
+        for (auto &q : sk8.sk.j) q += d;
+        if (sk8.st == SK_BAIL)
+          for (int i = 0; i < J_N; i++) sk8.rp[i] += d, sk8.rq[i] += d;
+        hero.p = sk8.pos;
+        hero.v = sk8.vel;
+      }
+    } else {
+      const vec3 d = stopAtCityEdge(hero.p, hero.v, .28f);
+      if (dot(d, d) > 1e-8f) {
+        const vec3 n = norm(d);
+        player.hv -= n * std::min(0.f, dot(player.hv, n));
+        if (hero.mode == PM_RAGDOLL) {
+          if (player.rag.upT >= 0) player.rag.foot += d;
+          for (int i = 0; i < J_N; i++) player.rag.p[i] += d, player.rag.q[i] += d;
+        }
+      }
+    }
+  }
   // One 120 Hz step of the whole world.
   void tick(bool control) {
     Input none;
-    const Input &k = control && !missions.keys(in) ? in : none;
+    const bool taxiKey = control && mode==PLAY && cabRide.keys(in);
+    const Input &k = control && !taxiKey && !missions.keys(in) ? in : none;
     static double clock = 0;
     if ((float)clock != gTime) clock = gTime;
     clock += DT;
@@ -73713,8 +76918,10 @@ struct Game {
     gEnv.hour = fmodf(gEnv.hour + gEnv.rate * DT / 60, 24.f);
     gEvents.flip();
     gDash.blips.clear();
+    gDash.driverCueT = std::max(0.f, gDash.driverCueT - DT);
     hero.look = norm(hero.mode == PM_BOARD ? yawDir(cam.yaw) : yawDir(mcam.yaw) + vec3{0, -sinf(mcam.pitch), 0});
     stuntStep(DT);
+    player.stepComets(DT);
     player.step(k, DT);
     if (hero.mode == PM_BOARD) {
       sk8.step(k);
@@ -73741,6 +76948,8 @@ struct Game {
     else
       front.tally.step(DT);
     missions.step(DT);
+    if (mode == PLAY) cabRide.step(DT);
+    playable();
     nobodys();
     sane();
     prev = cur;
@@ -73749,6 +76958,12 @@ struct Game {
     cur.hour = gEnv.hour;
     if (hero.mode == PM_BOARD) sk8.write(cur);
     player.write(cur);
+    cabHailGesture.write(cur, DT, mode==PLAY && (cabRide.phase==CabRide::SEARCH || cabRide.phase==CabRide::PICKUP),
+                         cabRide.ready, control && in.hit[K_HORN]);
+    if (hero.mode==PM_PASSENGER) {
+      cur.veh=cabRide.slot();  // snapshot/camera only, no driver privileges
+      cur.cabBoarding=cabRide.movingIntoCab();cur.cabRearSwing=cur.cabBoarding?cabRide.rearSwing:0;
+    }
     cars.write(cur);
     life.write(cur);
     police.write(cur);
@@ -73758,13 +76973,16 @@ struct Game {
   // Hands the audio thread everything that can be heard from the camera at this moment (45h_ears).
   void mix() {
     const bool rp = mode == REPLAY && replay.on, brd = shown.mode == PM_BOARD;
-    const vec3 eye = rp ? replay.eye : brd ? cam.eye : mcam.oldEye;
+    const bool passenger=mode==PLAY && !hud.help && CabCinema::matches(shown);
+    cabCinema.routeRadio(passenger);
+    const bool cabin=passenger && cabCinema.viewGen==cabRide.gen;
+    const vec3 eye = cabin ? cabCinema.eye : rp ? replay.eye : brd ? cam.eye : mcam.oldEye;
     ears.title = mode == TITLE;
     ears.hear(shown, eye,
-              rp    ? replay.at - eye
+              cabin ? cabCinema.direction : rp ? replay.at - eye
               : brd ? yawDir(cam.yaw)
                     : mcam.oldAt - eye,
-              rp, mode == PAUSE, rp && replay.cur < replay.shots.size() ? replay.shots[replay.cur].speed : 1, [](int i) { return life.npc[i].look.fem; });
+              rp, mode == PAUSE, rp && replay.cur < replay.shots.size() ? replay.shots[replay.cur].speed : 1, [](int i) { return life.npc[i].look.fem; },passenger,cabin);
   }
   float wantRep = 0;
   void startReplay() {
@@ -73817,6 +77035,14 @@ struct Game {
       return h;
     };  // consumed here, so a frame without a sim tick cannot toggle twice
     front.apply(dt);
+    if (mode == PLAY && pressed(K_CHEATS)) {
+      mode = PAUSE;
+      front.openPause();
+      front.direct = true;
+      front.go(Front::CHEATS);
+      memset(in.hit, 0, sizeof in.hit);
+      return;
+    }
     if (mode == TITLE || mode == PAUSE) {
       if (front.steer(in, dt) == Front::RESUME) {
         if (mode == TITLE) {
@@ -73836,10 +77062,13 @@ struct Game {
       front.openMap(true);
       return;
     }  // M is a grab in the air and the map everywhere else
-    if (pressed(K_MUSIC)) snd.button();
+    if (pressed(K_MUSIC)) {
+      if(mode==PLAY && CabCinema::aboard())cabCinema.nextStation();
+      else snd.button();
+    }
     if (pressed(K_HELP)) hud.help = !hud.help;
     pressed(K_FULL);
-    bool cam_ = pressed(K_CAM), pause = pressed(K_PAUSE), rep = pressed(K_REPLAY);
+    bool cam_ = pressed(K_CAM), pause = pressed(K_PAUSE), rep = pressed(K_REPLAY), cinema=pressed(K_CAB_CINEMA);
     if (mode == REPLAY) {
       if (pause || in.hit[K_OLLIE] || in.hit[K_OK] || in.hit[K_ENTER]) {
         endReplay();
@@ -73853,7 +77082,10 @@ struct Game {
     } else if (mode == PLAY && rep) {
       startReplay();
       if (mode != REPLAY) wantRep = 1.8f;
+    } else if (cinema && mode==PLAY && !hud.help && !cam_) {
+      cabCinema.toggle();
     } else if (cam_ && mode == PLAY) {
+      if(cabCinema.viewGen)cabCinema.endView(true);
       cam.mode = (cam.mode + 1) % 3;
       mcam.mode = (mcam.mode + 1) % 3;
     }
@@ -73869,7 +77101,9 @@ struct Game {
   View advance(float dt, bool fixed = false) {
     View v;
     bool was = mode == REPLAY;
+    cabCinema.guard(mode==PLAY && !hud.help);
     menu(dt);
+    cabCinema.guard(mode==PLAY && !hud.help);
     if (mode == REPLAY) {
       float sdt = 0;
       if (!replay.step(dt, sdt))
@@ -73890,7 +77124,8 @@ struct Game {
     if (mode != REPLAY) {
       if (mode == PLAY) {
         float g = Front::gainOf(front.gain);
-        mcam.look(in.mx * g, in.my * (front.invert ? -g : g));
+        if(cabCinema.viewGen)cabCinema.look(in.mx*g,in.my*(front.invert?-g:g));
+        else mcam.look(in.mx * g, in.my * (front.invert ? -g : g));
       }
       if (mode != PAUSE && !was) acc += dt;
       int n = 0;
@@ -73915,6 +77150,8 @@ struct Game {
       if (mode == TITLE) v = front.fly(dt);
       if (mode == PLAY) {
         missions.film(v);
+        cabCinema.guard(!hud.help);
+        cabCinema.compose(v,shown,dt);
         saves.step(dt);
       }
     }
@@ -73933,14 +77170,14 @@ struct Game {
     if (mode != REPLAY) W.stream(mode == TITLE ? front.focus : hero.p, hero.v);
     return v;
   }
-  void frame(float dt, GLuint fb, int pw, int ph, float scale) {
+  void frame(float dt, GLuint fb, int pw, int ph) {
     dt = std::min(dt, .05f);
     View v = advance(dt);
     mix();
-    draw(v, dt, fb, pw, ph, scale);
+    draw(v, dt, fb, pw, ph);
   }
-  void draw(const View &v, float dt, GLuint fb, int pw, int ph, float scale) {
-    R.resize(std::max(64, (int)(pw * scale)), std::max(64, (int)(ph * scale)));
+  void draw(const View &v, float dt, GLuint fb, int pw, int ph) {
+    R.resizeWorld(pw, ph);
     R.insts.clear();
     R.lights.clear();
     W.draw(v.eye, norm(v.at - v.eye));
@@ -73954,6 +77191,7 @@ struct Game {
     if ((s.flags & SNF_BOARD) && (s.mode == PM_BOARD || (len(s.boardP - v.eye) > .62f && len(v.eye - s.sk.j[J_HEAD]) > .42f)))
       R.inst(&life.boardMesh, mTrans(s.boardP) * mQuat(s.boardQ));
     life.draw(b, s, v);
+    drawDoorTrips(b,s,v);
     police.draw(b, s, v);
     drawRiders(b, s, v);
     cars.draw(s, v);
@@ -73977,8 +77215,8 @@ static int mapKey(int code) {
       {49, K_OLLIE},      {38, K_KICK},       {40, K_HEEL},      {37, K_SHOVE}, {32, K_TRE},   {34, K_HARD},  {31, K_IMP},   {45, K_INDY},
       {46, K_METHOD},     {6, K_REPLAY},      {8, K_CAM},        {15, K_RESET}, {11, K_MUSIC}, {35, K_PAUSE}, {53, K_PAUSE}, {48, K_HELP},
       {3, K_ENTER},       {5, K_BOARD},       {4, K_HORN},       {14, K_ACT},   {12, K_Q},     {7, K_X},      {9, K_V},      {17, K_T},
-      {18, K_1},          {19, K_2},          {20, K_3},         {21, K_4},     {23, K_5},     {36, K_OK},    {76, K_OK},    {SRC_SHIFT, K_MANUAL},
-      {SRC_CTRL, K_FIRE}, {SRC_LEFT, K_FIRE}, {SRC_RIGHT, K_AIM}};
+      {18, K_1},          {19, K_2},          {20, K_3},         {21, K_4},     {23, K_5},     {22, K_6},     {36, K_OK},    {76, K_OK},    {SRC_SHIFT, K_MANUAL},
+      {SRC_CTRL, K_FIRE}, {SRC_LEFT, K_FIRE}, {SRC_RIGHT, K_AIM}, {120, K_CHEATS}, {16, K_CAB_CINEMA}};
   for (auto &q : k)
     if (q.first == code) return q.second;
   return -1;
@@ -74086,7 +77324,9 @@ struct Pacer {
   }
 };
 
-#ifndef GAME_TEST
+#if defined(_WIN32) && !defined(GAME_TEST)
+#include "windows/window.inc"
+#elif !defined(GAME_TEST)
 // ---- Cocoa, spoken through the Objective-C runtime --------------------------
 template <class Ret, class... A>
 static Ret msg(id o, const char *s, A... a) {
@@ -74128,7 +77368,6 @@ struct Window {
   Pacer pace;
   bool quit = false, ready = false, fresh = true, grabbed = false, busy = false, menus = true, turning = false;
   int pw = 1, ph = 1;
-  float scale = 1;
   double hidden = 0, touched = 0;  // fresh: the picture's place on the screen has changed; busy: a picture is being made; turning: on the way to or from full
                                    // screen, when the system may take the keys away for a moment
   // Looking around with the mouse holds the pointer still and hides it. Both calls count, so each is made once.
@@ -74396,7 +77635,6 @@ struct Window {
     pw = w;
     ph = h;
     msg<void>(ctx, "update");
-    scale = std::min(1.f, 1700.f / pw);
     id s = msg<id>(win, "screen");
     double hz = 0;
     if (can(s, "maximumFramesPerSecond")) hz = (double)msg<long>(s, "maximumFramesPerSecond");
@@ -74428,7 +77666,7 @@ struct Window {
     const double t0 = now();
     const float dt = pace.step(t0);
     place();
-    game.frame(dt, 0, pw, ph, scale * R.scale);
+    game.frame(dt, 0, pw, ph);
     pace.cost(std::max((float)(now() - t0) * 1000, R.gpuMs));
     show();
     msg<void>(fp, "drain");
@@ -74453,7 +77691,7 @@ struct Window {
     open();
     saves.open(Saves::folder());
     game.init([this](float k) { loading(k); });
-    game.warm(0, pw, ph, scale, [this](float k) { loading(.95f + .05f * k); });
+    game.warm(0, pw, ph, [this](float k) { loading(.95f + .05f * k); });
     game.in = Input();
     held.none(game.in);
     ready = true;
