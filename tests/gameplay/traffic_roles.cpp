@@ -79,7 +79,11 @@ struct TrafficTest {
   ck(contact&&screen&&q.crew==2,"lead cruiser applies contact role and supporting cruiser takes blocking role");
   q.wantOff=true;c.v=c.fwd()*4;police.drive(u,DT);ck(!q.wantOff&&q.crew==2,"moving suspect cancels a stale dismount order");
   hero.mode=PM_FOOT;hero.veh=-1;hero.v={};hero.p=city(59);c.p=city(44);c.v={};q.rank=0;bool rolled=false,keptDistance=false;
-  for(int n=0;n<50;n++){police.tick=18;gTime+=16;q.curbBeat=0;q.nextCurbBeat=0;c.v={};police.drive(u,DT);
+  // Allow the real staggered scheduler to reach this squad's check, independent of its slot.
+  for(int n=0;n<50;n++){gTime+=16;q.curbBeat=0;q.nextCurbBeat=0;q.still=0;
+   for(int phase=0;phase<18&&q.nextCurbBeat<=gTime;++phase){
+    ++police.tick;gTime+=DT;c.v={};police.drive(u,DT);
+   }
    rolled|=q.curbBeat>0&&q.pilot.way==Pilot::RAM;keptDistance|=q.curbBeat==0;}
   ck(rolled&&keptDistance,"on-foot street encounter is possible but not the default every time");
   hero.heat=.3f;q.curbBeat=0;q.nextCurbBeat=0;police.drive(u,DT);ck(q.curbBeat==0&&q.pilot.way!=Pilot::RAM,"low heat never forces on-foot contact");
