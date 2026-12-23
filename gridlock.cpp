@@ -395,6 +395,8 @@ struct Input {
   float mx = 0, my = 0;
 };  // mx, my: mouse travel since the last tick, points
 
+#include "west/flight_core.inc"
+
 static float gTime = 0;  // world time in seconds; drives water, signs and signals (rewinds during replay)
 
 // ============================================================================
@@ -35310,7 +35312,8 @@ enum PMode {
   PM_RAGDOLL,
   PM_SWIM,
   PM_ENTER,
-  PM_PASSENGER  // NPC owns and drives the cab. Live hero.veh remains -1; snapshots can reference the cab for the camera.
+  PM_PASSENGER,  // NPC owns and drives the cab. Live hero.veh remains -1; snapshots can reference the cab for the camera.
+  PM_FLIGHT  // independent pilot slot (no driver privileges in wheeled traffic)
 };  // PM_BIKE: motorcycles and bicycles. PM_ENTER: climbing in or out, nobody steers
 struct NpcS {
   vec3 p;
@@ -35369,6 +35372,7 @@ struct Snap {
   float t = 0, hour = 17;
   Skel sk;
   // A passenger entry belongs to the snap, not global render state: replay stays in sync.
+  FlightPose aircraft[WEST_AIR_MAX];
   float cabRearSwing = 0;
   float itemSpring = 0; // presentation spring, carried by snapshots so replay poses match
   bool cabBoarding = false;
@@ -35392,6 +35396,12 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
   float jump = len(a.pos - b.pos) > 6 ? 1.f : t;
   o.t = lerp(a.t, b.t, t);
   o.hour = n.hour;
+  for(int i=0;i<WEST_AIR_MAX;i++) {
+    auto &z=o.aircraft[i];const auto &x=a.aircraft[i], &y=b.aircraft[i];z=n.aircraft[i];
+    if(x.kind>=0 && x.kind==y.kind && len(x.p-y.p)<6.f) {
+      z.p=lerp(x.p,y.p,t);z.q=qlerp(x.q,y.q,t);z.rotor=lerpAng(x.rotor,y.rotor,t);
+    }
+  }
   o.cabBoarding = n.cabBoarding;
   o.cabRearSwing = a.veh == b.veh ? lerp(a.cabRearSwing,b.cabRearSwing,t) : n.cabRearSwing;
   for (int i = 0; i < J_N; i++) o.sk.j[i] = lerp(a.sk.j[i], b.sk.j[i], jump);
@@ -58677,6 +58687,7 @@ struct Player {
     static const Input none;
     const bool over = hero.dead || hero.busted;
     const Input &k = over ? none : in;
+    if (westFlightInput(k,dt)) return;
     if (hero.mode == PM_PASSENGER && !over) return;  // no controls, foot collisions, steering, or driver ownership
     if (over) {
       ending(dt);
@@ -59236,6 +59247,7 @@ struct Player {
     s.aim = hero.mode == PM_FOOT && gunOut() ? aimDir * aimW : vec3{0, 0, 0};
     s.itemSpring=kick;
     s.boardP = hero.p;
+    if (hero.mode == PM_FLIGHT) { s.flags=SNF_HIDE; return; }
     if (hero.mode == PM_PASSENGER) return;
     if (carried(s.boardP, s.boardQ)) s.flags |= SNF_BOARD;
     // The control update reads the vehicle before physics. Record camera/radar,
@@ -59255,6 +59267,7 @@ struct Player {
   }
 };
 static Player player;
+#include "west/flight_play.inc"
 // The simulation transfers ownership once. The presentation tracks the whole crossing separately,
 // with the same reach IK, duck pose and two-stage pelvis/joint blend that F uses for the player.
 static uint32_t seatStyle(uint32_t gen) { return (gen*2654435761u)>>8; }
@@ -60964,7 +60977,7 @@ void Police::dispatch(float dt) {
     for (float left : {std::min(170.f, 95 + len(hero.v) * 2.2f), 268.f, 330.f})
       if (blockT < 1) barricade(left);
   }
-  if (st >= 4 && !heli.on && heliT <= 0) {
+  if (st >= 4 && !heli.on && heliT <= 0 && westCanDispatch()) {
     heli = Chopper();
     heli.on = true;
     vec3 e = turned({1, 0, 0}, r.r(-PI, PI)) * 190.f;
@@ -61160,6 +61173,7 @@ void Police::step(float dt) {
     if (a[k].on) act(k, dt);
   tyres(dt);
   if (heli.on) fly(dt);
+  westDutyUpdate(heli.on);
   heroV = hero.v;
   for (auto &m : u)
     if (m.on) m.was = cars.v[m.car].v;
@@ -63490,7 +63504,7 @@ struct ModeCam {
              : s.mode == PM_RAGDOLL ? lerp(s.sk.j[J_PELVIS] + vec3{0, .55f, 0}, s.sk.j[J_HEAD] + vec3{0, .1f, 0}, .5f)
              : s.mode == PM_SWIM    ? s.pos + vec3{0, 1.75f, 0}
                                     : s.pos + vec3{0, 1.52f, 0};
-    const int kind = (vs && s.cabBoarding ? 20 : vs ? 1 + mode : s.mode == PM_ENTER ? 0 : 10 + mode) + (ended ? 100 : 0);
+    const int kind = s.mode==PM_FLIGHT ? 40+mode : (vs && s.cabBoarding ? 20 : vs ? 1 + mode : s.mode == PM_ENTER ? 0 : 10 + mode) + (ended ? 100 : 0);
     const float gap = gTime - seen;
     seen = gTime;
     if (!init || len(o - piv) > 8 + sp * dt * 2) {
@@ -63530,7 +63544,12 @@ struct ModeCam {
     vec3 F = yawDir(s.heading);
     float D, wantFov = 1.05f, wantSide = 0, wantRoll = 0, vy = yaw;
     bool hood = false;
-    if (vs) {
+    if (s.mode==PM_FLIGHT) {
+      seat=back=revT=0;
+      if(freeT<0) { yaw=lerpAng(yaw,s.heading,1-expf(-3.2f*dt)); pitch=damp(pitch,.23f,2.4f,dt); }
+      D=mode==1?23.f:mode==2?10.f:15.5f;
+      wantFov=1.04f+.13f*smooth(10,48,sp);vy=player.lookBack?s.heading+PI:yaw;
+    } else if (vs) {
       seat += dt;
       if (seat < 4 && freeT < 0 && sp <= 1.2f && !ended)
         yaw = wrapPi(yaw + clampf(wrapPi(s.heading - yaw) * (1 - expf(-2.6f * dt)), -2.4f * dt, 2.4f * dt) *
@@ -65116,7 +65135,7 @@ inline void Traffic::obstacles() {
       ob.push_back({n.p, f, f * n.speed, .3f, .3f, 2000 + i, -1});
     }
   }
-  if (!hero.riding() && hero.mode != PM_SWIM && hero.mode != PM_PASSENGER) ob.push_back({hero.p, yawDir(hero.yaw), hero.v, .32f, .32f, 3000, -1});
+  if (!hero.riding() && hero.mode != PM_SWIM && hero.mode != PM_PASSENGER && hero.mode!=PM_FLIGHT) ob.push_back({hero.p, yawDir(hero.yaw), hero.v, .32f, .32f, 3000, -1});
   std::fill(cell.begin(), cell.end(), -1);
   for (int i = 0; i < (int)ob.size(); i++) {
     int k = ((int)floorf(ob[i].p.x / 20) & 31) * 32 + ((int)floorf(ob[i].p.z / 20) & 31);
@@ -72669,7 +72688,7 @@ static CabHailGesture cabHailGesture;
 
 
 // ---- what every key does, by what the player is doing ----
-enum Guide { GU_FOOT, GU_BOARD, GU_BMX, GU_MOTO, GU_CAR, GU_SWIM, GU_TAPE, GU_CAB, GU_N };
+enum Guide { GU_FOOT, GU_BOARD, GU_BMX, GU_MOTO, GU_CAR, GU_SWIM, GU_TAPE, GU_CAB, GU_FLIGHT, GU_N };
 struct KeyRow {
   const char *k, *d;
 };
@@ -72801,7 +72820,11 @@ static const KeySheet &keySheet(int g) {
        {{"Z", "New angles"}, {"SPACE", "Back"}},
        {{"TAPE", {{"Z C", "New camera angles"}, {"SPACE P", "Back to the game"}, {"B", "Music on / off"}, {"TAB", "This list"}}}}},
       {"TAXI PASSENGER", IC_CAR, {{"A D","Choose stop"},{"ENTER","Accept fare"},{"SPACE","Skip ride"},{"X","Cancel"}},
-       {{"YELLOW CAB",{{"H","Hail on foot / board the marked cab"},{"A D","Choose a destination"},{"ENTER","Accept the quoted fare"},{"SPACE","Skip the ride"},{"X","Leave / ask the driver to pull over"},{"C","Change camera"},{"Y","Back-seat cinema (during ride)"},{"MOUSE","Look around the cabin"},{"B","Cycle cab radio"}}}, GAME}}};
+       {{"YELLOW CAB",{{"H","Hail on foot / board the marked cab"},{"A D","Choose a destination"},{"ENTER","Accept the quoted fare"},{"SPACE","Skip the ride"},{"X","Leave / ask the driver to pull over"},{"C","Change camera"},{"Y","Back-seat cinema (during ride)"},{"MOUSE","Look around the cabin"},{"B","Cycle cab radio"}}}, GAME}},
+      {"FLIGHT SCHOOL", IC_ARROW, {{"W S","Speed"},{"A D","Turn"},{"SPACE","Lift"},{"SHIFT","Descend"},{"F","Exit on ground"}},
+       {{"PIP / LIGHT PLANE",{{"W","Build speed on the runway"},{"SPACE","Lift at speed / climb"},{"A D","Steer on ground / bank in flight"},{"SHIFT","Descend to the surface"},{"S","Slow down / brake after landing"}}},
+        {"CIVIL / POLICE HELICOPTERS",{{"SPACE","Lift / climb"},{"SHIFT","Descend and land"},{"W S","Move forward or back"},{"A D","Turn"},{"RELEASE","Hover"}}},
+        {"AIRFIELD",{{"F","Board beside a parked craft; exit when stopped"},{"C","Cycle chase distances"},{"M","Map"},{"TAB","Close this guide"}}}}}};
   return S[g];
 }
 
@@ -72834,7 +72857,7 @@ struct Hud {
   }
   static bool gun() { return hero.weapon >= WP_PISTOL; }
   static int guide(int mode, int veh) {
-    return mode == PM_PASSENGER ? GU_CAB : mode == PM_BOARD  ? GU_BOARD
+    return mode == PM_FLIGHT ? GU_FLIGHT : mode == PM_PASSENGER ? GU_CAB : mode == PM_BOARD  ? GU_BOARD
            : mode == PM_CAR  ? GU_CAR
            : mode == PM_SWIM ? GU_SWIM
            : mode == PM_BIKE ? (veh >= 0 && cars.v[veh].s().cls == VC_BICYCLE ? GU_BMX : GU_MOTO)
@@ -74037,7 +74060,10 @@ struct Hud {
       bool done = false;
       std::string line;
       float left = 1;
-      if (cabRide.phase!=CabRide::OFF && !cabRide.label.empty()) line=cabRide.label;
+      if(s.mode==PM_FLIGHT && westPilot>=0 && gDash.tipT<=0) {
+        const auto &a=westStands[westPilot];
+        line=fmt("%s  |  %s  |  %d m above ground  |  %d km/h",a.name(),a.landed?"GROUND":"FLIGHT",(int)roundf(a.agl),(int)roundf(len(a.v)*3.6f));
+      } else if (cabRide.phase!=CabRide::OFF && !cabRide.label.empty()) line=cabRide.label;
       else if (wait)
         line.clear();
       else if (gDash.tipT > 0) {
@@ -74110,7 +74136,9 @@ struct Hud {
       yb -= talk(yb, dt);
       int nv = missions.pull >= 0 && missions.reach(missions.pull) ? missions.pull : player.nearVeh;
       bool ride = !(cabRide.phase==CabRide::PICKUP && nv==cabRide.slot() && cabRide.ready) && nv >= 0 && nv < VEH_MAX && cars.v[nv].on && (s.mode == PM_FOOT || s.mode == PM_BOARD || s.mode == PM_SWIM) && !over;
-      if (ride) {
+      const int airNear=westBoardNear();
+      if(airNear>=0 && !over) { ride=true; rideName=westStands[airNear].name(); stealing=false; }
+      else if (ride) {
         rideName = cars.v[nv].s().name;
         stealing = cars.v[nv].driver > 0;
       }
@@ -76618,6 +76646,7 @@ SaveData Saves::take() const {
   return d;
 }
 void Saves::apply(const SaveData &d) {
+  westPilot=-1; for(auto &a:westStands) if(a.pose.kind>=0) a.reset();
   if(cabRide.phase!=CabRide::OFF) cabRide.clear();  // transient taxi contracts are never persisted
   Missions &M = missions;
   if (hero.mode == PM_ENTER) player.stopEnter();
@@ -76765,6 +76794,7 @@ struct Game {
     life.init();
     traffic.init();
     police.init();
+    westFlightAirport();
     missions.init();
     show(.95f);
     snd.prepare();
@@ -76967,6 +76997,7 @@ struct Game {
     cars.write(cur);
     life.write(cur);
     police.write(cur);
+    westFlightWrite(cur);
     recd.push(cur);
     fx.step(cur, DT);
   }
@@ -77054,8 +77085,8 @@ struct Game {
       memset(in.hit, 0, sizeof in.hit);
       return;
     }  // the title, the pause menu and the big map
-    const bool stunt = in.down[K_OLLIE] || (hero.mode == PM_BOARD ? sk8.st != SK_GROUND || sk8.charging
-                                                                  : hero.mode == PM_BIKE && hero.veh >= 0 && gBikes[hero.veh].mode != BM_ROLL);
+    const bool stunt = hero.mode!=PM_FLIGHT && (in.down[K_OLLIE] || (hero.mode == PM_BOARD ? sk8.st != SK_GROUND || sk8.charging
+                                                                  : hero.mode == PM_BIKE && hero.veh >= 0 && gBikes[hero.veh].mode != BM_ROLL));
     if (mode == PLAY && in.hit[K_METHOD] && !stunt && !hero.dead && !hero.busted) {
       in.hit[K_METHOD] = false;
       mode = PAUSE;
@@ -77193,6 +77224,7 @@ struct Game {
     life.draw(b, s, v);
     drawDoorTrips(b,s,v);
     police.draw(b, s, v);
+    westFlightDraw(s,v.eye);
     drawRiders(b, s, v);
     cars.draw(s, v);
     traffic.drawSignals(b, v.eye);
