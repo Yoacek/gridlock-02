@@ -153,6 +153,8 @@ static inline vec3 flat(vec3 a) { return {a.x, 0, a.z}; }
 static inline vec3 projPlane(vec3 v, vec3 n) { return v - n * dot(v, n); }
 static inline vec3 rgb(unsigned h) { return {((h >> 16) & 255) / 255.f, ((h >> 8) & 255) / 255.f, (h & 255) / 255.f}; }
 
+#include "west/activities_contract.inc"
+
 static inline quat qmul(quat a, quat b) {
   return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x, a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
           a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
@@ -399,6 +401,7 @@ struct Input {
 };  // mx, my: mouse travel since the last tick, points
 
 #include "west/flight_core.inc"
+#include "west/activities_sim.inc"
 
 static float gTime = 0;  // world time in seconds; drives water, signs and signals (rewinds during replay)
 
@@ -70880,7 +70883,7 @@ void Missions::idle(float dt) {
   }
   offers(dt);
   if (cur >= 0) return;
-  if (gStory && !YellowShift::wheel(yellowCab) && host[0].hp>0 && !passengerFarePending() && awake > 2.2f && !(done & 1) && !(told & 1)) {
+  if (gStory && westAct.stage==WestActivity::OFF && !YellowShift::wheel(yellowCab) && host[0].hp>0 && !passengerFarePending() && awake > 2.2f && !(done & 1) && !(told & 1)) {
     told |= 1;
     begin(0, false);autoTutorial=true;
     return;
@@ -71035,7 +71038,7 @@ void Missions::step(float dt) {
     const bool reported=!police.calls.empty(),ok=hero.stars()==0 && !reported && YellowShift::vacant(*mine());
     gDash.hint(ok?"E: go on duty as a taxi driver":reported?"Taxi dispatch: a witness report is coming in":"Taxi dispatch: cab must be vacant and not wanted",.2f);
     if(gKeys.act && ok){gKeys.act=false;sideBegin(TAXI);}
-  } else if (cur==0 && autoTutorial && passengerFarePending()) {
+  } else if (cur==0 && autoTutorial && (passengerFarePending() || westAct.stage!=WestActivity::OFF)) {
     // Suspend only the unsolicited, untimed starter lesson. Preserve its stage and fresh-entry flag.
     // After a local drop it continues; leaving the block takes the ordinary return-to-giver path.
     enter=fresh;
@@ -75317,6 +75320,7 @@ static Chart chart;
 // ============================================================================
 
 struct SaveData {
+  int countyRecords[3]{}; // optional v1 record: omitted until a scored activity is completed
   uint64_t jobs = 0, guns = 1, tapes = 0, jumps = 0, races = 0, spots = 0, list = 0, known = 0;
   long cash = 40, earned = 0, score = 0, combo = 0;  // sets of small numbers, a bit for each. list: what Lorraine still wants; known: lessons he needs no more
   int weapon = 0, ammo[WP_N] = {}, pick = 0, bought = 0, stolen = 0, crashes = 0, wrecks = 0, busts = 0, wipes = 0, told[Hud::L_N] = {}, coach[3] = {};
@@ -75375,6 +75379,7 @@ struct SaveData {
     v.num("weather", sky, 0, 3);
     v.num("radio_off", mute, 0, 1);
     v.row("camera", view, 2, 0, 2);
+    v.row("county_recreation",countyRecords,3,0,999999);
   }
   // What fits by itself but not together.
   void mend() {
@@ -75413,6 +75418,7 @@ struct SaveOut {
   void row(const char *k, T *v, int n, double, double) {
     // Preserve the previous build's byte-identical normal checkpoint until a
     // new weapon actually has a reserve: a four-slot save is valid v1 data.
+    if (!strcmp(k,"county_recreation") && n==3 && !v[0] && !v[1] && !v[2]) return;
     if (!strcmp(k,"ammo") && n == WP_N) n = StreetKit::reserveWidth(v,n);
     std::string o;
     for (int i = 0; i < n; i++) o += " " + say(v[i]);
@@ -76735,6 +76741,7 @@ SaveData Saves::take() const {
   const Tally &q = front.tally;
   d.jobs = M.done;
   d.cash = hero.cash;
+  std::copy(westAct.record,westAct.record+3,d.countyRecords);
   d.weapon = hero.weapon;
   d.armor = hero.armor;
   d.guns = 0;
@@ -76838,6 +76845,8 @@ void Saves::apply(const SaveData &d) {
   hero.deadT = hero.heat = hero.aim = 0;
   hero.hp = hero.stamina = 1;
   hero.cash = d.cash;
+  westAct=WestActivity{};
+  std::copy(d.countyRecords,d.countyRecords+3,westAct.record);
   hero.armor = d.armor;
   hero.weapon = d.weapon;
   for (int i = 0; i < WP_N; i++) {
@@ -76894,6 +76903,8 @@ void Saves::apply(const SaveData &d) {
 // ============================================================================
 //  24. GAME LOOP + WINDOW
 // ============================================================================
+
+#include "west/activities_game.inc"
 
 struct Game {
   enum Mode { TITLE, PLAY, REPLAY, PAUSE } mode = TITLE;
@@ -77080,7 +77091,9 @@ struct Game {
     control = control && !wheelSpent && !streetKitWheelState.active;
     Input clean = in;
     for (int k = 0; k < K_COUNT; ++k) if (wheelHeldBlock[k]) clean.hit[k] = clean.down[k] = false;
-    const bool taxiKey = control && mode==PLAY && cabRide.keys(clean);
+    const bool westKey = control && mode==PLAY && westActivityKeys(clean,DT);
+    if (westKey) in=clean; // preserve the venue release clearing a held street action
+    const bool taxiKey = westKey || (control && mode==PLAY && cabRide.keys(clean));
     const Input &k = control && !taxiKey && !missions.keys(clean) ? clean : none;
     static double clock = 0;
     if ((float)clock != gTime) clock = gTime;
@@ -77120,6 +77133,11 @@ struct Game {
       front.tally.step(DT);
     missions.step(DT);
     if (mode == PLAY) cabRide.step(DT);
+    static unsigned countyPromptPulse=0;
+    if(control && mode==PLAY && westAct.stage==WestActivity::OFF && (++countyPromptPulse%12)==0){
+      const WestVenue *venue=westNearby();
+      if(venue && westCanStart())gDash.hint(std::string(hero.mode==PM_FOOT?"[E] ":"[G] Step off to visit: ")+westVenueName(venue->kind),.25f);
+    }
     playable();
     nobodys();
     sane();
@@ -77208,6 +77226,7 @@ struct Game {
       return h;
     };  // consumed here, so a frame without a sim tick cannot toggle twice
     front.apply(dt);
+    if(mode==PLAY && westAct.stage!=WestActivity::OFF)return; // Escape leaves the activity, not the street game.
     if (steerStreetKit()) return;
     if (mode == PLAY && pressed(K_CHEATS)) {
       mode = PAUSE;
@@ -77298,7 +77317,8 @@ struct Game {
     if (mode != REPLAY) {
       if (mode == PLAY) {
         float g = Front::gainOf(front.gain);
-        if(cabCinema.viewGen)cabCinema.look(in.mx*g,in.my*(front.invert?-g:g));
+        if(westAct.stage!=WestActivity::OFF)westAct.look(in.mx*g,in.my*(front.invert?-g:g));
+        else if(cabCinema.viewGen)cabCinema.look(in.mx*g,in.my*(front.invert?-g:g));
         else mcam.look(in.mx * g, in.my * (front.invert ? -g : g));
       }
       if (mode != PAUSE && !was) acc += dt;
@@ -77313,7 +77333,9 @@ struct Game {
       mixSnap(shown, prev, cur, fixed ? 1.f : (float)(acc / DT));
       if (!front.shake) shown.shake = sk8.shake = 0;
       float cd = mode == PAUSE ? 0 : dt;
-      if (shown.mode == PM_BOARD) {
+      const bool countyView=mode==PLAY && westActivityCamera(v);
+      if(countyView){} // the normal camera keeps its yaw, pitch and mode unchanged
+      else if (shown.mode == PM_BOARD) {
         v = cam.update(shown, sk8, cd, mode == TITLE);
         mcam.yaw = cam.yaw;
         mcam.init = true;
@@ -77323,9 +77345,9 @@ struct Game {
       }
       if (mode == TITLE) v = front.fly(dt);
       if (mode == PLAY) {
-        missions.film(v);
-        cabCinema.guard(!hud.help);
-        cabCinema.compose(v,shown,dt);
+        if(!countyView){missions.film(v);
+          cabCinema.guard(!hud.help);
+          cabCinema.compose(v,shown,dt);}
         saves.step(dt);
       }
     }
@@ -77363,7 +77385,9 @@ struct Game {
     MB b(&m);
     const Snap &s = shown;
     Kit::westLive(b, v.eye);
-    player.draw(b, s, v);
+    const bool countyScene=mode==PLAY && (westAct.stage==WestActivity::PLAY || westAct.stage==WestActivity::FINAL);
+    if(countyScene && westDrawActivity)westDrawActivity(b,westActivityVisuals());
+    if(!countyScene)player.draw(b, s, v);
     if ((s.flags & SNF_BOARD) && (s.mode == PM_BOARD || (len(s.boardP - v.eye) > .62f && len(v.eye - s.sk.j[J_HEAD]) > .42f)))
       R.inst(&life.boardMesh, mTrans(s.boardP) * mQuat(s.boardQ));
     life.draw(b, s, v);
@@ -77378,7 +77402,8 @@ struct Game {
     R.dyn.upload(m, true);
     fx.emitQuads(v);
     R.render(v, s.pos + vec3{0, .8f, 0}, fb, pw, ph);
-    front.paint(mode == PLAY, mode == REPLAY, s, v, dt, fb, pw, ph);
+    if(mode==PLAY && westAct.stage!=WestActivity::OFF)westHud(v,fb,pw,ph);
+    else front.paint(mode == PLAY, mode == REPLAY, s, v, dt, fb, pw, ph);
   }
 };
 static Game game;

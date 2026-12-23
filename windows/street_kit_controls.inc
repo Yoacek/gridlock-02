@@ -3,7 +3,7 @@
   bool wheelSpent = false;
   bool wheelHeldBlock[K_COUNT] = {};
   bool kitEligible() const {
-    return mode==PLAY && !hud.help && hero.mode==PM_FOOT && !hero.dead && !hero.busted &&
+    return mode==PLAY && westAct.stage==WestActivity::OFF && !hud.help && hero.mode==PM_FOOT && !hero.dead && !hero.busted &&
            player.ground && player.act==Player::A_MOVE && !missions.talking() && !missions.own &&
            !places.busy() && missions.cur < Missions::TAXI && cabRide.phase==CabRide::OFF;
   }
