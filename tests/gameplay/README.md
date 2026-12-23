@@ -23,3 +23,23 @@ The headless runner includes street_sound, cast_sound and hit_marks: incidental 
 The officer_falls and civilian_falls checks cover animation-to-physics handoff, fall continuity, congestion and door transitions. Native versions can be launched with **python tests/gameplay/test-officer-falls-windows.py** and **python tests/gameplay/test-civilian-falls-windows.py**.
 
 Yellow Shift regressions: yellow_shift.cpp covers driver shifts, passengers, routes, personalities, events and one-time fare payments; traffic_roles.cpp covers routine alighting, motorist reactions, pursuit roles and squad reboarding; cab_cinema.cpp covers passenger-only view/mix lifetimes and an offline mixer comparison; windows-frame-clock-test.cpp checks variable refresh/elapsed-time accounting.
+
+
+## Cider Vale native camera checks
+
+For a repeatable visual comparison, use a throwaway Windows profile. This example starts a child process with its own local data folder, renders the real game and leaves the images in that folder. Press Enter at the title, let the sequence finish and exit normally. The regular launcher disables this mode.
+
+```powershell
+$job = Join-Path $PWD ("build-windows/GridlockQA-" + [guid]::NewGuid())
+$profileDir = New-Item -ItemType Directory -Path (Join-Path $job "GRIDLOCK 02") -Force
+Copy-Item tests/gameplay/vale-views.txt (Join-Path $profileDir.FullName "frames.txt")
+$game = [Diagnostics.ProcessStartInfo]::new((Resolve-Path build-windows/Gridlock02.exe).Path)
+$game.UseShellExecute = $false
+$game.EnvironmentVariables["LOCALAPPDATA"] = $job
+$game.EnvironmentVariables["GRIDLOCK_SURVEY"] = "1"
+[Diagnostics.Process]::Start($game)
+```
+
+Each line contains world x, z, heading in radians, hour, eye xyz, look-at xyz, frame count and wanted level. A negative hour preserves the ongoing session. A zero eye keeps the gameplay camera. The last two pairs are a quiet street and a five-star dispatch on the same street. Discard the opening frame, which can still be applying the career start.
+
+Shots are raw RGBA8, bottom row first. The log columns are image index, width, height, game time, hero xyz, vehicle slot, selected weapon, heat, ordinary pool count, dispatch pool count, activity, points, rival, rally, aircraft, grounded and mean time in milliseconds spent submitting a game frame. This last number excludes the first four frames of each view, readback, swap and inactive-window sleep. It does not measure GPU completion or player-visible FPS.

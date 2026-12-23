@@ -1,6 +1,6 @@
 # GRIDLOCK '02 on Windows
 
-Double-click **build-windows/Gridlock02.exe**. This native x64 build runs the original C++ game and needs no separately installed engine or assets. An OpenGL 4.1 core-capable graphics driver is required; Microsoft's generic fallback OpenGL driver is insufficient.
+On the redesign branch, double-click **play-vale.cmd** to play in a separate profile. See [the county guide](WESTWARD.md) for the new controls. Opening **build-windows/Gridlock02.exe** directly uses the normal profile. This native x64 build runs the original C++ game and needs no separately installed engine or assets. An OpenGL 4.1 core-capable graphics driver is required; Microsoft's generic fallback OpenGL driver is insufficient.
 
 **To play:** Enter to select, W/A/S/D or arrow keys to move, mouse to look, G to toggle the board, Space for an ollie/jump, F to enter/exit vehicles. Tab shows the game's controls, Esc or P pauses, F11 or Alt+Enter toggles fullscreen. The player can also use the title and pause menus with the mouse.
 

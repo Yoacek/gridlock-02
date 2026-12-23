@@ -34,6 +34,11 @@ static void wardrobeShot(const char *name){
 static void arsenalQA(){
  SaveData old;old.guns=15;old.weapon=WP_SMG;old.ammo[2]=8;old.ammo[3]=37;const auto legacy=Saves::text(old);
  SaveData back;achek(legacy.find("ammo 0 0 8 37\n")!=std::string::npos && Saves::parse(legacy,back)&&Saves::text(back)==legacy,"four-slot legacy save roundtrips byte-for-byte");
+ auto county=old;
+ county.guns|=(1<<7)|(1<<11)|(1<<12)|(1<<13);
+ county.ammo[7]=19;county.ammo[11]=24;county.ammo[12]=16;county.ammo[13]=160;county.weapon=13;
+ SaveData kept;auto extended=Saves::text(county);
+ achek(Saves::parse(extended,kept)&&kept.weapon==WP_TURBINE&&kept.ammo[7]==19&&Saves::text(kept)==extended,"new and retired inventory slots remain independent");
  auto newer=old;newer.guns|=48;newer.weapon=5;newer.ammo[4]=17;newer.ammo[5]=3;auto save=Saves::text(newer);SaveData load;
  achek(Saves::parse(save,load)&&load.ammo[5]==3&&load.ammo[4]==17&&load.weapon==WP_RPG&&Saves::text(load)==save,"six-slot career save roundtrip");
  atap(VK_RETURN);if(hero.mode==PM_BOARD)atap('G');adt(90);achek(hero.mode==PM_FOOT && !hero.dead,"native title -> play -> on foot");

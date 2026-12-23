@@ -7,7 +7,11 @@ New York City, fall 2002. Skate through Hell’s Kitchen, take a cab through Mid
   <a href="midtown.jpg"><img src="midtown.jpg" width="49%" alt="Driving a yellow cab through Midtown at dusk"></a>
 </p>
 
-This is the game from Bijan Bowen’s Claude Opus 5.6 test. The entire game lives in [`gridlock.cpp`](gridlock.cpp). It generates the streets, vehicles, people, sound effects and music at startup.
+This is the game from Bijan Bowen’s Claude Opus 5.6 test. The game builds from [`gridlock.cpp`](gridlock.cpp) and its game-native includes in [`vale`](vale). It generates the streets, vehicles, people, sound effects and music at startup.
+
+## Cider Vale development branch
+
+After building, start **play-vale.cmd** to keep this branch’s progress separate from the installed game. See the [county guide and controls](WESTWARD.md).
 
 ## Run it on Windows
 

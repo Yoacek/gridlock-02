@@ -51,7 +51,7 @@ def main(fixture="arsenal", callback="arsenalQA"):
     w.write_text(source, encoding="utf-8", newline="\n")
     compiler = os.environ.get("GRIDLOCK_CXX", str(root / ".windows-tools/llvm-mingw-20261215-ucrt-x86_64/bin/clang++.exe"))
     exe = job / "Gridlock02-checks.exe"
-    subprocess.run([compiler, "-std=c++17", "-O0", "-Wno-narrowing", "-mwindows", "-Wl,--stack,16777216", "-static", str(job / "gridlock.cpp"), "-o", str(exe), "-lopengl32", "-lgdiplus", "-lwinmm", "-lgdi32", "-luser32"], check=True)
+    subprocess.run([compiler, "-I", str(root), "-std=c++17", "-O0", "-Wno-narrowing", "-mwindows", "-Wl,--stack,16777216", "-static", str(job / "gridlock.cpp"), "-o", str(exe), "-lopengl32", "-lgdiplus", "-lwinmm", "-lgdi32", "-luser32"], check=True)
 
     user, kernel = C.WinDLL("user32", use_last_error=True), C.WinDLL("kernel32", use_last_error=True)
     class Startup(C.Structure):

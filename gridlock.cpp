@@ -1160,8 +1160,26 @@ void main(){
     float fn=nsl(p*.11+uTime*vec2(.011,-.007),0.)*.6+nsl(p*.031-uTime*vec2(.004,.006),0.)*.4,lace=1.-5.*abs(nsl(p*.19+(fn-.5)*.35+uTime*vec2(.004,-.003),0.)-.5),edge=smoothstep(7.,.2,shore+(fn-.5)*7.+sin(uTime*.6+p.y*.07)*.8),fo=edge*mix(smoothstep(.35,.95,lace),.8,smoothstep(.9,.1,shore+sin(uTime*.9+p.y*.21)*.4))*smoothstep(.02,.35,lace+edge*.5); fo=max(fo,smoothstep(.70,.80,wv.w+.12*(fn-.5))*.5*par*(1.-smoothstep(.2,1.2,fg))); c=mix(c,vec3(.62,.66,.68)*(uPal[8].rgb*.55+uSunCol*sh*.35),fo*.75);
     vec3 dl=vec3(0.),sl=dl; lamps(vP,N,V,clamp(.12+wv.z*2.,0.,.7),0.,dl,sl); c+=sl*.5+dl*alb*.3; oC=out_(c,F*(1.-fo)*(1.-hazeAmt(vP))*step(.5,float(hi))); return;
   } else if(id==25){                               // grass: clumps, blades close by, worn paths and fallen leaves
-    vec2 p=vP.xz; float l=ns(p*.021),q=ns(p*.13+.3),g=texture(uNoise,p*1.9).b,b=ns(p*vec2(2.7,2.1)); float bl=1.-smoothstep(.006,.03,fg); alb=desat(alb,.50)*vec3(1.04,1.,.90)*(.50+.36*l+.26*q)*(.72+.56*g)*mix(vec3(.94,1.,.88),vec3(1.20,1.02,.78),smoothstep(.30,.72,ns(p*.037+.6))); alb*=mix(1.,.62+.75*b,bl); float dry=smoothstep(.62,.80,ns(p*.05+.13)+.18*(q-.5)); alb=mix(alb,vec3(.170,.135,.085)*(.7+.6*q),dry*.60);
+    vec3 cutTurf=alb; vec2 p=vP.xz; float l=ns(p*.021),q=ns(p*.13+.3),g=texture(uNoise,p*1.9).b,b=ns(p*vec2(2.7,2.1)); float bl=1.-smoothstep(.006,.03,fg); alb=desat(alb,.50)*vec3(1.04,1.,.90)*(.50+.36*l+.26*q)*(.72+.56*g)*mix(vec3(.94,1.,.88),vec3(1.20,1.02,.78),smoothstep(.30,.72,ns(p*.037+.6))); alb*=mix(1.,.62+.75*b,bl); float dry=smoothstep(.62,.80,ns(p*.05+.13)+.18*(q-.5)); alb=mix(alb,vec3(.170,.135,.085)*(.7+.6*q),dry*.60);
     vec2 lp=p*3.1,li=floor(lp),lo=h22(li+5.),lv=(fract(lp)-.25-.5*lo)*mat2(cos(lo.x*6.),sin(lo.x*6.),-sin(lo.x*6.),cos(lo.x*6.)); float lf=step(.72,h21(li+1.)+.30*(ns(p*.06)-.5))*smoothstep(.17+fg*3.,.14,length(lv*vec2(1.,1.8)))*(1.-smoothstep(.05,.2,fg)); alb=mix(alb,mix(vec3(.36,.20,.03),vec3(.30,.09,.02),h21(li+9.)),lf*.9); rough=.92; wrap=.25; if(hi) N=bump(N,(b+g)*bl*.5+q*.5,.02*bl+.004); alb*=mix(1.,mix(.72,.88,uNight),uWet)*(1.+.8*uNight);
+    if(p.x < -2614. && p.x > -3064. && p.y > -420. && p.y < -112.){
+      // Alternating mower passes and fine bentgrass over the terrain colours.
+      alb = mix(alb,cutTurf,.69)*(.88+.17*g+.035*sin(p.x*.62+p.y*.31));
+      // Use the same elliptical cut as the ball simulation. The sand lip
+      // follows the contoured ground even between pairs of mesh vertices.
+      vec2 cups[3] = vec2[3](vec2(-2650.,-305.),vec2(-2955.,-287.),vec2(-2710.,-165.));
+      float cup=1e5,trap=1e5;
+      for(int i=0;i<3;i++){
+        vec2 d=p-cups[i]; cup=min(cup,length(d));
+        for(int j=-1;j<=1;j+=2){
+          vec2 b=d-vec2(float(j)*14.,9.);
+          trap=min(trap,dot(b,b)+.87*b.x*b.y);
+        }
+      }
+      alb*=mix(.75,1.,smoothstep(.0,.36,abs(cup-12.)));
+      alb*=mix(.54,1.,smoothstep(55.,70.,trap));
+      alb=mix(alb,vec3(.62,.46,.24)*(.84+.21*g+.12*q),1.-smoothstep(53.,56.,trap));
+    }
   } else if(id==26){                               // rock: weathered beds that tilt a little, broken by joints, with stains running down and lichen on the ledges
     vec3 an=pow(abs(N),vec3(6.)); an/=an.x+an.y+an.z; vec2 h=vec2(ns(vP.xz*.013),ns(vP.zy*.017+.4))-.5; float bed=vP.y+dot(vP.xz,vec2(.07,-.05))+h.x*3.5+h.y*1.5,along=vP.x*.75-vP.z*.66,b1=floor(bed/1.35+.35*h.y),s1=h11(b1*1.7+3.),fy=fract(bed/1.35+.35*h.y);
     float g=an.x*texture(uNoise,vP.zy*.75).b+an.y*texture(uNoise,vP.xz*.75).b+an.z*texture(uNoise,vP.xy*.75).b,m=an.x*ns(vP.zy*vec2(.11,.17))+an.y*ns(vP.xz*.12)+an.z*ns(vP.xy*vec2(.11,.17)),f=an.x*ns(vP.zy*vec2(.62,.85)+.3)+an.y*ns(vP.xz*.66+.3)+an.z*ns(vP.xy*vec2(.62,.85)+.3); float wd=2.2+3.*h11(b1+9.),jx=along/wd+s1*7.+(m-.5)*.5,jt=smoothstep(.030+fg*.3,.0,abs(fract(jx)-.5)*step(.35,h21(vec2(floor(jx+.5),b1)))+.0)*(1.-an.y),lb=smoothstep(.10,.0,min(fy,1.-fy)*1.35)*(1.-an.y),blk=h21(vec2(floor(jx+.5),b1+5.));
@@ -3962,7 +3980,7 @@ static UI ui;
 static const int AV_N = 14, ST_LO = 33, ST_HI = 60;  // avenues 12..1 (index 0..13), streets by their number
 static const float AV_P = 176, ST_P = 76, AV_X0 = -440, CURB = .14f, WALK_AV = 5, WALK_ST = 5.5f;
 static const float WATER_Y = -2.2f, SHORE_W = -478, SHORE_E = 1908, NJ_SHORE = -1270, NJ_TOP = -1375, NJ_Y = 40, NJ_LOW = 2, RIVERBED = -9;
-static const float MAP_X0 = -1860, MAP_X1 = 1990, MAP_Z0 = -1410, MAP_Z1 = 1120;  // the player is turned back here
+static const float MAP_X0 = -3320, MAP_X1 = 1990, MAP_Z0 = -1410, MAP_Z1 = 1120;  // the player is turned back here
 enum Av { A12, A11, A10, A9, A8, A7, A6, A5, AMAD, APARK, ALEX, A3, A2, A1 };
 static const char *AV_NAME[AV_N] = {"12 AV", "11 AV",      "10 AV",   "9 AV",         "8 AV", "7 AV", "AV OF THE AMERICAS",
                                     "5 AV",  "MADISON AV", "PARK AV", "LEXINGTON AV", "3 AV", "2 AV", "1 AV"};
@@ -4337,7 +4355,9 @@ static const NjLand &njLand() {
   static const NjLand l;
   return l;
 }
+#include "vale/land.inc"
 static float njY(float x, float z) {
+  if (x < -1960) return Vale::height(x,z);
   if (x > NJ_SHORE) return onFill(x, z) ? NJ_LOW : RIVERBED;
   if (x > -1308) return NJ_LOW;
   if (x > NjLand::CX0) return njLand().cliffY(x, z);
@@ -4356,29 +4376,30 @@ static float terrainY(float x, float z) {
   if (x >= SHORE_W && x <= SHORE_E) return inPark(x, z) ? parkHill(x, z) : 0;
   return x > SHORE_E ? RIVERBED : njY(x, z);
 }
-static inline bool terrainFlat(float x, float z) { return x >= SHORE_W && x <= SHORE_E ? !inPark(x, z) : x < NjLand::CX0 && !inPit(x, z); }
+static inline bool terrainFlat(float x, float z) { return x >= SHORE_W && x <= SHORE_E ? !inPark(x, z) : x >= -1960 && x < NjLand::CX0 && !inPit(x, z); }
 static vec3 terrainN(float x, float z) {
   if (terrainFlat(x, z)) return {0, 1, 0};
   const float e = .4f;
   return norm(vec3{terrainY(x - e, z) - terrainY(x + e, z), 2 * e, terrainY(x, z - e) - terrainY(x, z + e)});
 }
 static inline float waterY(float x, float z) {
+  if (x<-1960 && Vale::pond(x,z)<1.07f) return 35.6f;
   return inRiver(x) ? WATER_Y : len(vec2{x, z} - POND) < POND_R + 6 && inPark(x, z) ? POND_Y : -1e9f;
 }  // surface height, or far below when there is none
 
 // The walkable and drivable map ends at the public-works perimeter, not the horizon mesh.
 // Ordered with the playable side to the left. The park and the two Hudson shores do not share a rectangular limit.
 static constexpr vec2 CITY_LIMIT[] = {
-    {-1860, -1138}, {-853, -1138}, {-853, -1086}, {268, -1086}, {268, -1402}, {788, -1402},
-    {788, -1086}, {1952, -1086}, {1952, 1116}, {-853, 1116}, {-853, 1032}, {-1860, 1032}};
+    {-3320, -1138}, {-853, -1138}, {-853, -1086}, {268, -1086}, {268, -1402}, {788, -1402},
+    {788, -1086}, {1952, -1086}, {1952, 1116}, {-853, 1116}, {-853, 1032}, {-3320, 1032}};
 static constexpr int CITY_EDGE_COUNT = sizeof(CITY_LIMIT) / sizeof(*CITY_LIMIT);
 static bool inPlayableCity(vec3 p, float pad = 0) {
-  if (!(p.x > -1860 && p.x < 1952 && p.z > -1402 && p.z < 1116)) return false;
+  if (!(p.x > -3320 && p.x < 1952 && p.z > -1402 && p.z < 1116)) return false;
   const bool jersey = p.x < -853, park = p.x > 268 && p.x < 788;
   const float north = jersey ? -1138.f : park ? -1402.f : -1086.f, south = jersey ? 1032.f : 1116.f;
   if (!(p.z > north && p.z < south)) return false;
   if (pad <= 0) return true;
-  if (p.z > -1086 + pad && p.z < 1032 - pad && p.x > -1860 + pad && p.x < 1952 - pad) return true;
+  if (p.z > -1086 + pad && p.z < 1032 - pad && p.x > -3320 + pad && p.x < 1952 - pad) return true;
   const vec2 q{p.x, p.z};
   for (int i = 0; i < CITY_EDGE_COUNT; i++) {
     const vec2 a = CITY_LIMIT[i], d = CITY_LIMIT[(i + 1) % CITY_EDGE_COUNT] - a;
@@ -4573,7 +4594,7 @@ struct RoadMap {
   int grid[AV_N][ST_HI + 1], join = -1;  // join: where the ramps meet the bridge
   std::vector<std::vector<int>> bin;
   static constexpr float BIN = 48;
-  static const int BX = 82, BZ = 54;  // lanes hashed by where they pass
+  static const int BX = 112, BZ = 54;  // lanes hashed by where they pass
 
   static void seal(Lane &l) {
     l.d.assign(l.p.size(), 0);
@@ -5036,6 +5057,16 @@ struct RoadMap {
       }
       int seq[5] = {top, e[0], e[1], e[2], end};
       for (int k = 0; k < 4; k++) addRoad("EAST RIVER DR", RK_STREET, {node[seq[k]].p, node[seq[k + 1]].p}, EDR_HW, two, two, 17.f, seq[k], seq[k + 1]);
+    }
+    // Extend existing junctions in place. Keep the old road and node IDs.
+    auto junction = [&](vec3 p) {
+      for (int i=0; i<(int)node.size(); ++i)
+        if (len(p-node[i].p)<.01f) return i;
+      return addNode(p,6.6f,6.6f,false);
+    };
+    for(auto &e: Vale::plan().roads) {
+      int a=junction(e.p.front()), b=junction(e.p.back());
+      addRoad(e.name,RK_JERSEY,e.p,e.width,one,one,e.width>5?16:12,a,b);
     }
     connect();
     bin.assign(BX * BZ, {});
@@ -8972,6 +9003,8 @@ struct Kit {
     MB m = mb();
     m.X = mAt(p);
     m.st = S(0x23282a, M_METAL, .7f);
+    for(float side:{-1.f,1.f})
+      m.box({0,.07f*s,side*1.08f*s},{1.45f*s,.15f*s,.24f*s});
     for (int i = 0; i < 4; i++) {
       float a = PI / 4 + i * PI / 2;
       m.cyl({cosf(a) * 1.5f * s, 0, sinf(a) * 1.5f * s}, {cosf(a) * 1.3f * s, 3.4f * s, sinf(a) * 1.3f * s}, .09f, .09f, 6, false);
@@ -12428,6 +12461,8 @@ struct Kit {
     MB m = mb();
     m.X = mAt(p);
     m.st = S(0x2a2c2c, M_METAL, .7f);
+    for(float side:{-1.f,1.f})
+      m.box({0,.07f*s,side*1.08f*s},{1.45f*s,.15f*s,.24f*s});
     for (float x : {-1.2f, 1.2f})
       for (float z : {-1.2f, 1.2f})
         m.quad({x * s - .13f, 0, z * s - x * .1f}, {x * s + .13f, 0, z * s + x * .1f}, {x * s + .1f, 3.5f * s, z * s + x * .1f},
@@ -12506,7 +12541,8 @@ struct Kit {
     bool high = l.H > 38;
     float bx = high ? std::min(sx * .28f, 9.f) : 1.5f, bz = high ? std::min(sz * .28f, 7.f) : 1.3f, bh = high ? r.r(4, 7) : 2.6f;
     vec2 bp = high ? c : c + vec2{r.r(-.2f, .2f) * sx, r.r(-.2f, .2f) * sz};
-    if (on(bp, std::max(bx, bz) * .8f)) {
+    bool headFits=on(bp,std::max(bx,bz));
+    if (headFits) {
       box(bp, bx, bz, bh, l.mat == M_CURTAIN ? S(l.wall, M_CORRUGATE, .7f) : wallOf(l, .92f));
       if (!farView) {
         m.st = S(0x4a4846, M_ROOF, .9f);
@@ -12520,8 +12556,8 @@ struct Kit {
     bool tank = l.mat != M_CURTAIN && l.use != US_GARAGE && l.use != US_SHED && l.floors >= 4 && r.chance(l.floors > 7 ? .8f : .42f);
     if (tank) {
       float s = l.floors > 12 ? 1.25f : 1.f;
-      vec3 p = high ? vec3{bp.x + bx * .3f, y + bh, bp.y} : vec3{lerp(lo.x, hi.x, r.chance(.5f) ? .27f : .73f), y, lerp(lo.y, hi.y, r.r(.3f, .7f))};
-      if (on({p.x, p.z}, 1.7f)) {
+      vec3 p = high ? vec3{bp.x, y + bh, bp.y} : vec3{lerp(lo.x, hi.x, r.chance(.5f) ? .27f : .73f), y, lerp(lo.y, hi.y, r.r(.3f, .7f))};
+      if (on({p.x,p.z},1.85f*s) && (high ? headFits && std::min(bx,bz)>=1.85f*s : fabsf(p.x-bp.x)>bx+1.85f*s || fabsf(p.z-bp.y)>bz+1.85f*s)) {
         if (farView)
           waterTankFar(p, s);
         else
@@ -14315,7 +14351,11 @@ struct Kit {
       m.st = S(0x4a4e50, M_CORRUGATE, .6f);
       m.bbox({a.x - s * .8f, CURB + y + g, a.y - s * .5f}, {a.x + s * .8f, CURB + y + g + .12f, a.y + s * .5f}, 4);
     }
-    if (tank) waterTower({lerp(lo.x, hi.x, .74f), CURB + y, lerp(lo.y, hi.y, .3f)}, 1.15f);
+    if (tank) {
+      vec2 site{lerp(lo.x,hi.x,.74f),lerp(lo.y,hi.y,.3f)};
+      if(wHas(wIn(p,2.2f),site) && (q.size()<3 || !wHas(wIn(q,-2.2f),site)))
+        waterTower({site.x,CURB+y,site.y},1.15f);
+    }
   }
 
   // ---- signs ----
@@ -18465,7 +18505,8 @@ struct Kit {
       if (style < 2 || style == 7) cornice(ts[0].p, ts[0].y1 - 1.0f, 1.4f, .7f, t);
       const Tier &q = ts.back();
       plant(q.p[0].x, q.p[1].x, q.p[2].y, q.p[0].y, q.y1, seed);
-      if (nr && style < 2) k.waterTower({lerp(x0, x1, .8f), q.y1, lerp(z0, z1, .3f)}, .9f);
+      if (nr && style < 2 && q.p[1].x-q.p[0].x>8 && q.p[0].y-q.p[2].y>8)
+        k.waterTower({lerp(q.p[0].x,q.p[1].x,.77f),q.y1,lerp(q.p[2].y,q.p[0].y,.27f)},.9f);
     }
 
     // ---- printed art: signs, reliefs, clocks, stained glass, flags. Two atlas pages ----
@@ -23675,34 +23716,7 @@ struct Kit {
       solid(SOL_BOX, p - f * 1.6f, {2.4f, 0, 5.2f}, yaw, p.y + 1.7f, p.y + 2.0f, p.y + 2.0f, SF_METAL, true);
     }
   }
-  void helicopter(vec3 p, float yaw, unsigned c, unsigned trim, bool fine) {
-    MB m = mb();
-    m.X = mAt(p, yaw);
-    m.st = S(c, M_CARPAINT, .25f);
-    int s = fine ? 18 : 8;
-    m.ball({.4f, 1.75f, 0}, {2.3f, 1.15f, 1.05f}, s, s / 2);
-    m.st = S(trim, M_CARPAINT, .3f);
-    m.cyl({-1.4f, 2.1f, 0}, {-6.4f, 2.5f, 0}, .42f, .14f, s / 2, false);
-    plate(m, {-5.9f, 2.4f, .05f}, {-7.2f, 4.0f, .05f}, {-7.7f, 4.0f, .05f}, {-6.6f, 2.4f, .05f}, .1f);
-    m.st = S(0x1c2a30, M_METAL, .08f, 0, 1);
-    m.ball({1.25f, 1.85f, 0}, {1.55f, .88f, .97f}, s, s / 2);
-    m.st = S(0x2a2c2e, M_METAL, .5f);
-    m.cyl({0, 2.8f, 0}, {0, 3.35f, 0}, .14f, .1f, 8);
-    for (int k = 0; k < 4; k++) {
-      float a = k * PI / 2 + .5f;
-      vec3 d{cosf(a), 0, sinf(a)};
-      strut(m, {d.x * .2f, 3.3f, d.z * .2f}, {d.x * 5.4f, 3.16f, d.z * 5.4f}, .3f, .035f);
-    }
-    if (!fine) return;
-    m.cyl({-6.9f, 3.0f, .2f}, {-6.9f, 3.0f, .26f}, .85f, .85f, 16);
-    for (float q : {-1.05f, 1.05f}) {
-      m.cyl({-1.7f, .08f, q}, {2.1f, .08f, q}, .055f, .055f, 7);
-      m.cyl({2.1f, .08f, q}, {2.5f, .3f, q}, .055f, .04f, 7);
-      for (float x : {-1.f, 1.1f}) m.cyl({x, .08f, q}, {x, .95f, q * .6f}, .045f, .045f, 6, false);
-    }
-    solid(SOL_BOX, p + yawDir(yaw) * .3f, {2.2f, 0, 1.0f}, yaw, p.y, p.y + 2.8f, p.y + 2.8f, SF_METAL, true);
-    solid(SOL_BOX, p - yawDir(yaw) * 4.4f, {2.6f, 0, .25f}, yaw, p.y + 1.7f, p.y + 2.7f, p.y + 2.7f, SF_METAL, true);
-  }
+
   // Passenger boat with glazed decks, bow +x, stern at p. decks: how many; name: sign on its side, or -1.
   void tourBoat(vec3 p, float yaw, float L, float B, int decks, unsigned hullC, unsigned band_, int name, bool fine) {
     MB m = mb();
@@ -23841,7 +23855,7 @@ struct Kit {
     for (Pk q : {Pk{L * .70f, 16.6f, -2.6f, 0}, Pk{L * .30f, -11, -.4f, 1}, Pk{L * .21f, -11, -.4f, 1}, Pk{L * .60f, 15.6f, -2.6f, 0},
                  Pk{L * .50f, 16.6f, -2.6f, 0}, Pk{L * .40f, 16.6f, -2.6f, 1}})
       jet(W_({q.x, Y, q.z}), PI + q.a, q.k, fine);
-    helicopter(W_({L * .12f, Y, 9.5f}), 2.2f, 0x6a7a5a, 0x5a6a4c, fine);
+
     // the ramp up from the pier, and the pier's gangway shed
     vec3 a{-500, CURB, 17}, b{-606, Y, 17};
     Way w({a, b});
@@ -24225,8 +24239,8 @@ struct Kit {
                {x + s - .35f, CURB + .02f, 945.4f});
       m.quad({x - 1.6f, CURB + .02f, 948.35f}, {x + 1.6f, CURB + .02f, 948.35f}, {x + 1.6f, CURB + .02f, 947.65f}, {x - 1.6f, CURB + .02f, 947.65f});
     }
-    helicopter({-525, CURB + .02f, 948}, -.6f, 0x1f4a8a, 0xf2efe8, fine);
-    helicopter({-548, CURB + .02f, 948}, 2.6f, 0xc22a2a, 0xf2efe8, fine);
+
+
     m.st = S(0xd8d4c8, M_PLAIN, .7f);
     m.bbox({-498, CURB, 928.5f}, {-482, CURB + 4, 935}, 4);
     m.st = S(0x2f5f86, M_PLAIN, .6f);
@@ -24357,7 +24371,7 @@ struct Kit {
         stumps(-600, -484, -64, -50, 47, fine);
         if (fine) {
           jet({-468, CURB, -34}, .8f, 1, true);
-          helicopter({-468, CURB, -16}, 2.4f, 0x5a6a4c, 0x4c5a40, true);
+
           m.st = S(0x2a2c30, M_METAL);
           say(15, {-460.6f, 1, -25}, {0, 0, -5}, 1.1f);
           m.box({-460.7f, .9f, -27.5f}, {.06f, .9f, 2.6f});
@@ -26457,8 +26471,10 @@ struct Kit {
     }
   }
 
+#include "vale/county.inc"
   // ---- everything on one tile of the Jersey side ----
   void jersey(const Rect &t, bool fine) {
+    if(t.x1<=-1960){county(t,fine);return;}
     const float Y = NJ_Y, HW = NJ_HW, xe = NjLand::CX0, ZN = NJ_ST[0] - HW, ZS = NJ_ST[9] + HW;
     bank(t, fine);
     lowBank(t, fine);
@@ -26510,6 +26526,8 @@ struct Kit {
       }
     }
     street_(t, {-1960, Y, BR_Z}, {NJ_AV[2] - HW, Y, BR_Z}, 8, {NJ_AV[2]}, fine);
+    for (int k : {1,5,8})
+      street_(t, {-1960,Y,NJ_ST[k]}, {NJ_AV[2]-HW,Y,NJ_ST[k]}, 4.8f, {NJ_AV[2]},fine);
     street_(t, {NJ_AV[0] + HW, Y, BR_Z}, {BR_X2 + 1, Y, BR_Z}, BR_HW, {}, false);
     street_(t, {NJ_AV[0] + HW, Y, NJ_ST[8]}, {xe, Y, NJ_ST[8]}, HW, {}, false);
     street_(t, {NJ_AV[0] + HW, Y, NJ_ST[4]}, {xe, Y, NJ_ST[4]}, 5, {}, false);
@@ -26568,7 +26586,13 @@ struct Kit {
                               : NJ_ST[k + 1]}});
     }
     for (auto &q : bk) {
-      const Rect &b = q.r;
+      Rect b = q.r;
+      if (q.c==2) {
+        for(int k:{1,5,8}) {
+          if(q.k==k) b.z0+=4.8f;
+          if(q.k==k-1) b.z1-=4.8f;
+        }
+      }
       if (!t.meets(b.x0 - 3, b.x1 + 3, b.z0 - 3, b.z1 + 3)) continue;
       const float y = Y + CURB;
       int id = q.c * 10 + q.k;
@@ -27189,7 +27213,9 @@ struct Kit {
           m.quad({x, y, f}, {e, y, f}, {e, y, z}, {x, y, z});
         }
     };
-    q(-3400, -1960, -3000, 3000, NJ_Y);
+    q(-4400,-3400,-3000,3000,NJ_Y);
+    q(-3400,-1960,-3000,-1200,NJ_Y);
+    q(-3400,-1960,1200,3000,NJ_Y);
     q(-1960, -1378, -3000, -1500, NJ_Y);
     q(-1960, -1378, 1200, 3000, NJ_Y);
     m.st = S(0x687a40, M_GRASS, .95f);
@@ -27205,14 +27231,14 @@ struct Kit {
         m.quad({x, 18, z + 26}, {x + 40, 2, z + 26}, {x + 40, 2, z}, {x, 18, z});
       }
     for (int i = 0; i < 150; i++) {
-      float x = r.r(-2700, -1990), z = r.r(-2400, 2400), h = r.r(8, 13), w = r.r(14, 30), d = r.r(12, 24);
+      float x = r.r(-4200, -3510), z = r.r(-2400, 2400), h = r.r(8, 13), w = r.r(14, 30), d = r.r(12, 24);
       if (r.chance(.12f)) h = r.r(24, 62);
       m.st = S(rgb(r.chance(.5f) ? 0x8a7a68 : 0x9a5a48) * r.r(.7f, 1.2f), M_FACADE, .9f, 0, r.i(8) / 8.f);
       m.bbox({x, NJ_Y, z}, {x + w, NJ_Y + h, z + d}, 4);
     }
     // the next towns: streets of gabled houses that thin out to the west, trees between them, and a wooded ridge behind
     for (int k = 0; k < 8; k++) {
-      float x = -1996 - k * 92.f;
+      float x = -3456 - k * 92.f;
       m.st = S(0x4c4c4e, M_ASPHALT, .95f);
       m.bbox({x - 4.5f, NJ_Y - 1, -2200}, {x + 4.5f, NJ_Y + .35f, 2200}, 4);
       for (float z = -2190; z < 2190; z += 14.5f)
@@ -27230,7 +27256,7 @@ struct Kit {
     const int RN = 60, RM = 5;
     auto hill = [](int i, int j) {
       float z = -3000 + 6000.f * i / RN, u = (float)j / RM;
-      return vec3{-2700 - 680 * u, NJ_Y - 1 + sinf(u * 2.5f) * (46 + 62 * landNoise(z * .0021f, 5.5f) + 16 * landNoise(z * .013f, 1.7f)), z};
+      return vec3{-3500 - 680 * u, NJ_Y - 1 + sinf(u * 2.5f) * (46 + 62 * landNoise(z * .0021f, 5.5f) + 16 * landNoise(z * .013f, 1.7f)), z};
     };
     const uint32_t v0 = (uint32_t)m.out->v.size();
     for (int i = 0; i <= RN; i++)
@@ -27255,14 +27281,32 @@ struct Kit {
       float x = r.r(-1950, -1330), z = (i & 1 ? 1 : -1) * r.r(1210, 2300) - (i & 1 ? 0 : 300), h = r.r(9, 16);
       m.crown({x, (x > -1375 ? 12 : NJ_Y) + h * .5f, z}, {h * .55f, h * .55f, h * .55f}, rgb(fall(r)) * .8f, x);
     }
+    // Round out the airfield horizon beyond the north and south town limits.
+    for(float side:{-1.f,1.f}){
+      auto rim=[&](int i,int j){
+        float x=-3430+i*31.f, z=1200+73.f*j;
+        float y=NJ_Y-.28f+smooth(0,4,j)*(38+19*sinf(.009f*x+.013f*z)+57*landNoise(.004f*x,.005f*z));
+        return vec3{x,y,z*side};
+      };
+      for(int i=0;i<48;i++)for(int j=0;j<14;j++){
+        vec3 a=rim(i,j),b=rim(i+1,j),c=rim(i+1,j+1),d=rim(i,j+1);
+        m.st=S(0x5c6437,M_GRASS);
+        if(side>0)m.quad(d,c,b,a);else m.quad(a,b,c,d);
+        for(int k=0;k<3;++k){
+          float t=r.f(),u=r.f(),h=r.r(10,25);
+          vec3 q=lerp(lerp(a,b,t),lerp(d,c,t),u);
+          m.crown(q+vec3{0,h*.36f,0},{h,h*.67f,h},rgb(fall(r))*.72f,q.x);
+        }
+      }
+    }
     // refinery to the south-west: tanks, columns, striped stacks
     for (int i = 0; i < 26; i++) {
-      float x = r.r(-2300, -2020), z = r.r(850, 1500), k = r.r(12, 26);
+      float x = r.r(-2300, -2020), z = r.r(1310, 1860), k = r.r(12, 26);
       m.st = S(rgb(0xd8d4c4) * r.r(.8f, 1.05f), M_PLAIN, .6f);
       m.cyl({x, NJ_Y, z}, {x, NJ_Y + r.r(9, 15), z}, k, k, 14);
     }
     for (int i = 0; i < 16; i++) {
-      float x = r.r(-2200, -2020), z = r.r(900, 1300), h = r.r(26, 70);
+      float x = r.r(-2200, -2020), z = r.r(1310, 1790), h = r.r(26, 70);
       m.st = S(0x8a9294, M_METAL, .5f);
       m.cyl({x, NJ_Y, z}, {x, NJ_Y + h, z}, 2.6f, 2.0f, 8);
       if (i % 4 == 0)
@@ -27628,6 +27672,17 @@ struct Kit {
                             {34, "NORDHAV", F_HELV, 0, 0xffffff, 300, 60, nullptr},
                             {35, "BLUE CAPE", F_FUTURA, 0, 0xd8ecff, 300, 60, nullptr},
                             {36, "TRANSPAC 7", F_COND, 0, 0xf4f4ee, 300, 60, nullptr},
+                            {40,"CIDER VALE",F_ROCK,0x214638,0xffe4a0,288,96,"FOUNDRY STREET   /   EST. 1849"},
+                            {41,"KITE FIELD",F_COND,0x184769,0xffffff,256,80,"MUNICIPAL AIRPORT"},
+                            {42,"IDA LINKS",F_ROCK,0x33542a,0xfff3ac,256,80,"PUBLIC GOLF   /   3 HOLES"},
+                            {43,"THE RACQUET CLUB",F_COND,0x163d50,0xffffff,288,80,"CIDER VALE   /   OPEN DAILY"},
+                            {44,"BULLSEYE",F_COND,0x892c22,0xffdd66,220,72,"PENNY ARCADE"},
+                            {45,"FOX RIDGE",F_ROCK,0x54351d,0xffedb5,240,78,"SCENIC OVERLOOK"},
+                            {48,"LAKE IDA",F_COND,0x1d414a,0xfff3c6,216,72,"BOAT HOUSE   /   TRAIL"},
+                            {49,"SKYLINE DR",F_COND,0x215837,0xf5ebca,216,70,"FOX RIDGE     1/2 MI"},
+                            {50,"COUNTY 16",F_COND,0x204836,0xfcf7da,208,66,"MILL ST   /   IDA LINKS"},
+                            {47,"IDA BOAT HOUSE",F_COND,0x184861,0xffeaaa,220,72,"IDA RESERVOIR"},
+                            {46,"IDA DAIRY",F_ROCK,0x8c3323,0xfff9cd,232,72,"APPLES    *    SWEET CIDER"},
                             {37, "MARISOL", F_BRUSH, 0, 0xffffff, 300, 60, nullptr}};
     for (auto &t : say)
       tSay[t.k] = A.add(t.w, t.h, [&](Paint &p) {
@@ -27890,7 +27945,7 @@ struct Slots {
 
 struct World {
   static constexpr float GC = 8, PAD = 1.3f, NEAR_R = 150, DROP_R = 230, SWAP = .7f;
-  static const int GX = 512, GZ = 340;  // collision cells; NEAR_R: tiles closer than this are built in full, and dropped beyond DROP_R; SWAP: seconds in which
+  static const int GX = 688, GZ = 340;  // collision cells; NEAR_R: tiles closer than this are built in full, and dropped beyond DROP_R; SWAP: seconds in which
                                         // one look melts into the other
   std::vector<Solid> sol;
   std::vector<Rail> rails;
@@ -27910,7 +27965,7 @@ struct World {
   int live = 0;  // version changes whenever the loaded set does
 
   // ---- queries. Indices into sol, rails and props stay valid while their tile is loaded ----
-  static int cx(float x) { return std::max(0, std::min(GX - 1, (int)floorf((x + 2060) / GC))); }
+  static int cx(float x) { return std::max(0, std::min(GX - 1, (int)floorf((x + 3468) / GC))); }
   static int cz(float z) { return std::max(0, std::min(GZ - 1, (int)floorf((z + 1480) / GC))); }
   // Calls fn(index, solid) for every solid whose footprint may come within r of (x, z); fn returns true to stop.
   template <class F>
@@ -28001,7 +28056,7 @@ struct World {
     stamp++;
     float hx = fabsf(d.x) > 1e-6f ? GC / fabsf(d.x) : 1e9f, hz = fabsf(d.z) > 1e-6f ? GC / fabsf(d.z) : 1e9f;
     int a = cx(o.x), b = cz(o.z);
-    float gx = (o.x + 2060) / GC, gz = (o.z + 1480) / GC, tx = d.x > 0 ? (floorf(gx) + 1 - gx) * hx : (gx - floorf(gx)) * hx,
+    float gx = (o.x + 3468) / GC, gz = (o.z + 1480) / GC, tx = d.x > 0 ? (floorf(gx) + 1 - gx) * hx : (gx - floorf(gx)) * hx,
           tz = d.z > 0 ? (floorf(gz) + 1 - gz) * hz : (gz - floorf(gz)) * hz, t = 0;
     for (int guard = 0; guard < 1200; guard++) {
       for (int i : cell[b * GX + a])
@@ -28117,6 +28172,10 @@ struct World {
     }
     for (int j = 0; j < 20; j++)
       for (int i = 0; i < 4; i++) addTile(TK_JERSEY, i, j, -1960 + 175.f * i, -1960 + 175.f * (i + 1), -1500 + 135.f * j, -1500 + 135.f * (j + 1));
+    for(int j=0;j<15;++j) for(int i=0;i<9;++i) {
+      float x=Vale::west+i*160,z=Vale::north+j*160;
+      addTile(TK_JERSEY,4+i,j,x,x+160,z,z+160);
+    }
     auto boundary = [&](vec2 a, vec2 b, int style) {
       const int n = std::max(1, (int)ceilf(len(b - a) / 66.f));
       for (int i = 0; i < n; i++) {
@@ -31074,8 +31133,12 @@ enum VehKind {
   VK_CHOPPER,
   VK_SCOOTER,
   VK_BMX,
+  VK_TAMARACK, VK_RIDGE,
   VK_N
 };
+static constexpr float ridgeLift=.96f;
+static bool fourWheels(int k){return (k>=0 && k<VK_SPORTBIKE) || k==VK_TAMARACK || k==VK_RIDGE;}
+static int motorFamily(int k){return k==VK_RIDGE?VK_MUSCLE:k==VK_TAMARACK?VK_SUV:k;}
 enum VehClass { VC_CAR, VC_MOTO, VC_BICYCLE };
 struct VehSpec {
   const char *name;
@@ -31195,7 +31258,9 @@ static const VehSpec VEH[VK_N] = {
     {"Ciao 125", VC_MOTO,          {.88f, .48f, .32f}, .58f, .23f, .12f, .62f, -.60f, 0, 185, 9, 29, 1.0f, .85f, .60f, .48f, 0,
      2,          {-.22f, .76f, 0}, {-.15f, 0, -.7f},   2400},
     {"BMX", VC_BICYCLE,       {.80f, .40f, .30f}, .52f, .25f, .05f, .48f, -.46f, 0, 92, 1.1f, 13.5f, 1.05f, .85f, .75f, .85f, 0,
-     1,     {-.18f, .78f, 0}, {-.1f, 0, -.65f},   300}};
+     1,     {-.18f, .78f, 0}, {-.1f, 0, -.65f},   300},
+    {"Tamarack S",VC_CAR,{2.52f,.82f,1.02f},1.06f,.40f,.27f,1.52f,-1.50f,.86f,2010,211,51,.99f,.94f,.57f,.69f,.28f,2,{.25f,.92f,-.42f},{.4f,0,-1.65f},23000},
+    {"Ridge Runner",VC_CAR,{2.52f,.90f,1.48f},1.97f,.805f,.66f,1.52f,-1.50f,1.23f,3560,487,46,1.08f,.96f,.55f,1.02f,.50f,2,{.25f,.92f+ridgeLift,-.42f},{.4f,0,-2.14f},84000}};
 
 // ---- the soft body: LX x LY x LZ nodes spread over the body box; d is how far each has moved, in the body frame ----
 struct Dent {
@@ -31239,7 +31304,7 @@ static vec3 latticeAt(const VehSpec &s, const vec3 *d, vec3 p) {  // displacemen
 // use this, so a bent axle looks and steers alike.
 static const float SUSP_REST = .42f;
 static float suspTravel(int kind) {
-  static const float t[VK_N] = {.25f, .23f, .20f, .13f, .20f, .29f, .27f, .20f, .27f, .29f, .30f, .13f, .13f, .11f, .06f};
+  static const float t[VK_N] = {.25f, .23f, .20f, .13f, .20f, .29f, .27f, .20f, .27f, .29f, .30f, .13f, .13f, .11f, .06f,.29f,.46f};
   return t[kind];
 }
 static vec3 wheelHub(int kind, int w, float susp, const vec3 *d) {
@@ -31356,7 +31421,7 @@ struct Vehicle {  // PARKED and RAIL cars turn into SIM ones when something hits
   float speed() const { return dot(v, fwd()); }
   vec3 cg() const { return at({0, s().cgY, 0}); }
 };
-static const int VEH_MAX = 72, PED_HERO = 1000;  // PED_HERO: `who` of an EV_PED_HIT that struck the player; anyone else is an index into Snap::npc
+static const int CIV_SLOTS = 72, LAW_SLOTS = 14, VEH_MAX = CIV_SLOTS + LAW_SLOTS, PED_HERO = 1000;  // PED_HERO: `who` of an EV_PED_HIT that struck the player; anyone else is an index into Snap::npc
 
 // What the replay needs to redraw a vehicle.
 struct VehS {
@@ -31830,7 +31895,7 @@ struct CarBuild {
                chrome = S(0xced2d6, M_METAL, .16f, 0, .95f), alu = S(0xa9aeb2, M_METAL, .32f, 0, .85f), dark = S(0x08090a, M_PLAIN, .95f),
                pan = S(0x141516, M_PLAIN, .95f);
   Finish pane = S(0x4c5a56, M_PANE, .08f, 0, .14f);
-  CarBuild(int k, int lod, const CarDef &d, CarModel &m) : kind(k), q(lod), s(VEH[k]), sh(d), o(m), hi(lod == 0), step(lod == 0 ? .125f : .42f) {
+  CarBuild(int k, int lod, const CarDef &d, CarModel &m) : kind(k), q(lod), s(VEH[k==VK_RIDGE?VK_TAMARACK:k]), sh(d), o(m), hi(lod == 0), step(lod == 0 ? .125f : .42f) {
     if (!hi) pane = S(0x10161a, M_METAL, .07f, 0, .30f);
   }
   int n(int a) const { return hi ? a : std::max(1, (a + 2) / 4); }
@@ -32884,6 +32949,7 @@ struct CarBuild {
         d.bowF = .17f;
         d.bowR = .07f;
         break;
+  case VK_TAMARACK: case VK_RIDGE:
       case VK_SUV:  // truck-based wagon
         d.plan = {{2.52f, 0},     {2.51f, .38f}, {2.47f, .70f},   {2.36f, .875f}, {2.12f, .955f}, {1.5f, .995f},  {.5f, 1.01f},
                   {-1.0f, 1.01f}, {-1.8f, 1.0f}, {-2.22f, .965f}, {-2.43f, .87f}, {-2.50f, .68f}, {-2.52f, .35f}, {-2.52f, 0}};
@@ -32914,6 +32980,10 @@ struct CarBuild {
         d.bowR = .07f;
         d.bowT = .05f;
         d.edge = .06f;
+        if(k!=VK_SUV){
+          d.C[0]={-.566f,1.14f};d.C[1]={-.54f,1.57f};d.C[2]={-.48f,1.755f};
+          d.wy=.40f;d.bowR=.035f;
+        }
         break;
       case VK_VAN:  // full-size panel van
         d.plan = {{2.72f, 0},     {2.70f, .36f},  {2.63f, .66f},  {2.47f, .84f},  {2.18f, .93f},  {1.74f, .965f}, {.8f, .985f},
@@ -34541,6 +34611,7 @@ struct CarBuild {
         });
       });
   }
+#include "vale/tamarack.inc"
   void build() {
     switch (kind) {
       case VK_CAB:
@@ -34558,6 +34629,7 @@ struct CarBuild {
       case VK_MUSCLE:
         muscle();
         break;
+      case VK_TAMARACK: case VK_RIDGE: pickup(); break;
       case VK_SUV:
         suv();
         break;
@@ -34787,7 +34859,7 @@ struct CarArt {
   } husk[VK_N];  // burnt out: bare, rusting metal and ash
   Lod lod[VK_N][2];
   GpuMesh far[VK_N], mids[VK_N], guts[VK_N], lit[VK_N][LT_N], wheel[VK_N][3][3], helm, plate[CarSigns::PLATES], livery[VK_N][4], crack[VK_N][8], shard[VK_N][8],
-      sitter[VK_SPORTBIKE][2][CREW], crew;
+      sitter[VK_N][2][CREW], crew;
   Mesh shape[VK_N];  // mids: the middle version with glass and wheels baked in, one draw per car. each model's sitter[k][0] drives, [k][1] rides; crack,
                      // shard: windscreen, rear, left, right, then the four door windows
   vec3 pivot[VK_N][VP_N], mid[VK_N][VP_N],
@@ -34817,7 +34889,7 @@ struct CarArt {
     add(shell[k], m.body, -1, VEH[k].seat.y + .03f);
     for (int i = VP_BUMP_F; i <= VP_DOOR_RR; i++) add(shell[k], m.part[i], i, VEH[k].seat.y + .03f);
     info[k] = {m.helm, m.head, m.tail, m.helmR, m.helmTilt, m.floorY, m.roofY, {m.plate[0], m.plate[1]}, {m.plateOn[0], m.plateOn[1]}};
-    if (k >= 0 && k < VK_SPORTBIKE) cacheSeatRigs(k);
+    if (k >= 0 && fourWheels(k)) cacheSeatRigs(k);
   }
   int wheels[VK_N] = {};  // wheels: how many designs a kind comes with
   static void wheelsFor(int k, std::vector<int> &w) {
@@ -34832,6 +34904,7 @@ struct CarArt {
                                          {WS_POLICE, WS_COVER},
                                          {WS_TRUCK},
                                          {WS_BUS}};
+    if(k>=VK_TAMARACK){w={WS_SIX,WS_TRUCK};return;}
     w = t[k];
   }
   void init() {
@@ -34840,8 +34913,9 @@ struct CarArt {
       CarModel m[2];
       Mesh w[3][3];
     };
-    std::vector<Out> out(VK_SPORTBIKE);
-    World::parallel(VK_SPORTBIKE, [&](int k) {
+    std::vector<Out> out(VK_N);
+    World::parallel(VK_N, [&](int k) {
+      if(!fourWheels(k))return;
       Out &q = out[k];
       CarDef d = CarBuild::defOf(k);
       for (int l = 0; l < 2; l++) {
@@ -34854,8 +34928,19 @@ struct CarArt {
       wheelsFor(k, ws);
       for (size_t i = 0; i < ws.size(); i++)
         for (int l = 0; l < 3; l++) buildWheel(q.w[i][l], VEH[k].wheelR, VEH[k].wheelW, ws[i], l);
+      if(k==VK_RIDGE) {
+        for(auto &v:q.far.v)v.p.y+=ridgeLift;
+        for(int i=0;i<(int)ws.size();++i)for(int lod:{0,1}){
+          MB tread(&q.w[i][lod]);tread.st=S(0x19191a,M_PLAIN,.86f);
+          for(int j=0;j<26;++j) for(float s:{-1.f,1.f}){
+            tread.X=mQuat(qaxis({0,0,1},TAU*(j+.16f*s)/26))*mTrans({0,.787f,.146f*s})*mYaw(s*.48f);
+            tread.box({},{.049f,.033f,.16f});
+          }
+        }
+      }
     });
-    for (int k = 0; k < VK_SPORTBIKE; k++) {
+    for (int k = 0; k < VK_N; k++) {
+      if(!fourWheels(k))continue;
       Out &q = out[k];
       for (int l = 0; l < 2; l++) {
         CarModel &m = q.m[l];
@@ -34973,7 +35058,8 @@ struct CarArt {
       }
       helm.upload(m);
     }
-    for (int k = 0; k < VK_SPORTBIKE; ++k)
+    for (int k = 0; k < VK_N; ++k)
+      if (fourWheels(k))
       for (int e = 0; e <= (k == VK_CAB || k == VK_POLICE || k == VK_BUS); ++e) {
         const int slot = proxySeat(k, e);
         const Skel pose = seatPose(k, slot, 0);
@@ -35068,7 +35154,7 @@ struct CarArt {
     return solveBody(b);
   }
   // Only inhabited slots need a rig: driver, optional front passenger, rear cab fares and the city bus benches.
-  struct SeatRig { vec3 hip{}, head{}; float lid = 0; } seats[VK_SPORTBIKE][16]{};
+  struct SeatRig { vec3 hip{}, head{}; float lid = 0; } seats[VK_N][16]{};
   static int seatCount(int k) { return k == VK_BUS ? 16 : 4; } // driver plus real mission/squad passengers, when occupied
   static int proxySeat(int k, int passengers) { return !passengers ? 0 : k == VK_BUS ? 2 : k == VK_CAB ? 3 : 1; }
   static vec3 seatAnchor(int k, int index) {
@@ -35135,7 +35221,7 @@ struct CarArt {
         for(float x:{-1.f,-.5f,0.f,.5f,1.f}) for(float z:{-1.f,-.5f,0.f,.5f,1.f}) {
           const float r2=x*x+z*z;
           if(r2>1.3f) continue;
-          const float shell=ceilingAt(skin,h.x+x*(x>0?.19f:.15f),h.z+z*.135f);
+          const float shell=(k==VK_RIDGE?ridgeLift:0)+ceilingAt(skin,h.x+x*(x>0?.19f:.15f),h.z+z*.135f);
           const float dome=.085f+(CROWN-.085f)*sqrtf(std::max(0.f,1.f-r2));
           lid=std::min(lid,shell-.026f-dome+CROWN);
         }
@@ -35231,8 +35317,8 @@ struct Garage {
     for (int i = 0; i < VEH_MAX; i++) v[i].id = i;
     carArt.init();
   }
-  int spawn(int kind, vec3 p, float yaw, VehMode m = VM_PARKED, vec3 col = {-1, 0, 0}) {  // returns the index, or -1 when the pool is full
-    for (int i = 0; i < VEH_MAX; i++)
+  int spawn(int kind, vec3 p, float yaw, VehMode m = VM_PARKED, vec3 col = {-1, 0, 0}, bool law = false) {  // returns the index, or -1 when the pool is full
+    for (int i=law?CIV_SLOTS:0; i<(law?VEH_MAX:CIV_SLOTS); ++i)
       if (!v[i].on) {
         Vehicle n;
         n.on = true;
@@ -35487,11 +35573,12 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
 }
 
 // The player, as every other system sees them. p, v and yaw are right in every mode.
+static float pilotMotor=0;
 // Append only: the numeric slots are persisted in existing careers and replay snapshots.
-enum Weapon { WP_FISTS, WP_BAT, WP_PISTOL, WP_SMG, WP_RIFLE, WP_RPG, WP_N };
-static bool twoHandItem(int w) { return w == WP_SMG || w == WP_RIFLE || w == WP_RPG; }
-static float handTip(int w) { return w == WP_RPG ? .62f : w == WP_RIFLE ? .70f : w == WP_SMG ? .40f : .20f; }
-static_assert(WP_FISTS == 0 && WP_SMG == 3 && WP_N <= 16 && K_6-K_1+1 == WP_N, "keep save/replay and direct slot keys compatible");
+enum Weapon { WP_FISTS, WP_BAT, WP_PISTOL, WP_SMG, WP_RIFLE, WP_RPG, WP_MARSHAL=11, WP_COACH, WP_TURBINE, WP_N };
+static bool twoHandItem(int w) { return w == WP_SMG || w == WP_RIFLE || w == WP_RPG || w==WP_COACH || w==WP_TURBINE; }
+static float handTip(int w) { return w==WP_COACH?.74f:w==WP_TURBINE?.71f:w==WP_MARSHAL?.31f:w == WP_RPG ? .62f : w == WP_RIFLE ? .70f : w == WP_SMG ? .40f : .20f; }
+static_assert(WP_FISTS == 0 && WP_SMG == 3 && WP_N <= 16 && K_6-K_1+1 == WP_RPG+1, "keep save/replay and direct slot keys compatible");
 // Deliberately never serialized: the first cheat protects the career checkpoint and
 // turns this run into a temporary sandbox. Opening/closing the panel alone is inert.
 struct Sandbox {
@@ -40763,12 +40850,12 @@ struct Ride {
     };
     const RideIn t = in.key == key ? in : RideIn{key, in.kind};
     const int kind = std::max(0, std::min((int)VK_N - 1, t.kind));
-    const MotorSpec &m = MOTOR[kind];
+    const MotorSpec &m = MOTOR[motorFamily(kind)];
     const bool two = VEH[kind].cls != VC_CAR, heavy = kind == VK_TRUCK || kind == VK_BUS;
     e(gain, in.key == key ? t.gain : 0, 14);
     e(dop, t.dop, 12);
     float r0 = e(rpm, t.engine ? std::max(t.rpm, m.idle * .92f) : 0, t.own ? 26 : 12), run0 = e(run, t.engine ? 1.f : 0.f, 9),
-          h0 = e(hornE, t.horn ? 1.f : 0.f, t.horn ? HORN[kind].attack : 60);
+          h0 = e(hornE, t.horn ? 1.f : 0.f, t.horn ? HORN[motorFamily(kind)].attack : 60);
     e(load, t.engine ? t.load : 0, t.own ? 22 : 7);
     e(speed, t.speed, 12);
     e(slip, t.slip, t.slip > slip ? 26 : 13);
@@ -40877,7 +40964,7 @@ struct Ride {
       last = seam;
     }
     if (hornE > .001f || h0 > .001f) {  // a cab always taps twice before it leans on it
-      const HornSpec &q = HORN[kind];
+      const HornSpec &q = HORN[motorFamily(kind)];
       if (hornT == 0)
         for (float &p : hp) p = 0;
       hornT += dt;
@@ -44288,7 +44375,7 @@ struct Ears {
   // A vehicle's state from two pictures of it. Cars on rails have no engine of their own, so they get a gearbox here.
   void drive(Track &t, const VehS &v, float dt) {
     const VehSpec &q = VEH[v.kind];
-    const MotorSpec &m = MOTOR[v.kind];
+    const MotorSpec &m = MOTOR[motorFamily(v.kind)];
     if (t.gen != v.gen || !t.seen) {
       t = Track();
       t.gen = v.gen;
@@ -44672,6 +44759,7 @@ struct Ears {
       o.rotorDop = clampf(340 / (340 + dot(airV - (own ? s.vel : vec3{}), norm(d))), .8f, 1.25f) * slow;
     } else
       airP = eye;
+    if(pilotMotor>0){o.rotor=.25f*cold;o.rotorNear=1;o.rotorPan=0;o.rotorDop=pilotMotor;}
     int cop = -1;
     for (int i = 0; i < VEH_MAX; i++)
       if (const Track &t = tr[i]; t.seen) {
@@ -44813,7 +44901,7 @@ struct Ears {
                                                 {ST_CHATTER, ST_CANDELA, ST_GUTTER}, {ST_BLUE, ST_CHATTER, ST_CANDELA},   {ST_MIRROR, ST_GUTTER, ST_CRATE},
                                                 {ST_GUTTER, ST_GUTTER, ST_BLUE},     {ST_CANDELA, ST_MIRROR, ST_CANDELA}, {}};
           dialGen[in] = c.gen;
-          dial[in] = mute ? (int)ST_OFF : rode ? TASTE[c.kind][c.gen % 3] : (int)ST_MIRROR;
+          dial[in] = mute ? (int)ST_OFF : rode ? TASTE[motorFamily(c.kind)][c.gen % 3] : (int)ST_MIRROR;
           rode = true;
         }
         snd.tune(dial[in]);
@@ -44891,7 +44979,7 @@ struct Hull {
                                       {.8f, .9f, .75f, .8f, .9f, 1, .8f},
                                       {.6f, .7f, .6f, .7f, .8f, 1, .8f},
                                       {.7f, .9f, .8f, .6f, .8f, 1, .8f},
-                                      {.6f, .8f, .8f, .7f, .8f, 1, .8f}};
+                                      {.6f, .8f, .8f, .7f, .8f, 1, .8f}, {.94f,1,1,1,.86f,.66f,.6f}, {.94f,1,1,1,.86f,.66f,.6f}};
     const VehSpec &s = VEH[kind];
     vec3 h = s.half;
     float sx = 2 * h.x / (LX - 1), sy = 2 * h.y / (LY - 1), sz = 2 * h.z / (LZ - 1);
@@ -45976,7 +46064,7 @@ static float gearTop(const VehSpec &s, const Feel &f, int g) {
 static void driveCar(Shell &b, float dt) {
   Vehicle &c = *b.c;
   const VehSpec &s = c.s();
-  const Feel &f = FEEL[c.kind];
+  const Feel &f = FEEL[c.kind>=VK_TAMARACK?VK_SUV:c.kind];
   const float m = s.mass, sp = dot(c.v, b.X), side = dot(c.v, b.Z), a = fabsf(sp), T = suspTravel(c.kind);
   bool dead = c.wrecked || c.health <= 0 || c.wetT > 1.5f || c.driverDisabled();
   vec3 up{0, 1, 0};
@@ -49206,7 +49294,7 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     mat4 X = mTrans(d.p) * mQuat(d.q);
     if (R.thin = 0; vw.live && len(d.p - vw.eye) < 16) {
       const GpuMesh *m = d.mesh < PR_COUNT                                       ? &W.propMesh[d.mesh]
-                         : d.mesh >= 100 && (d.mesh - 100) / VP_N < VK_SPORTBIKE ? &A.lod[(d.mesh - 100) / VP_N][0].part[(d.mesh - 100) % VP_N]
+                         : d.mesh >= 100 && (d.mesh - 100) / VP_N < VK_N ? &A.lod[(d.mesh - 100) / VP_N][0].part[(d.mesh - 100) % VP_N]
                                                                                  : nullptr;
       if (m && m->n && len(m->h) > .35f) R.thin = (int)(3 * inTheWay(d.p, d.q, m->c, m->h, vw, true, [&](float) { return m->c.y + m->h.y; }) + .5f);
     }
@@ -49215,7 +49303,7 @@ inline void Garage::draw(const Snap &s, const View &vw) {
       continue;
     }
     int k = (d.mesh - 100) / VP_N, i = (d.mesh - 100) % VP_N;
-    if (k >= VK_SPORTBIKE) continue;
+    if (!fourWheels(k)) continue;
     vec4 t{d.col.x, d.col.y, d.col.z, 1};
     const int row = d.dent >= 0 && len(d.p - vw.eye) < 45 ? R.defRow(VEH[k].half, VEH[k].cy, gDents.d[d.dent].d) : -1;
     if (i >= VP_WHEEL_FL && i <= VP_WHEEL_RR) {
@@ -50175,7 +50263,7 @@ struct WalkNet {
   std::vector<Node> node;
   std::vector<Link> link;
   static constexpr float CELL = 40;
-  static const int CX = 100, CZ = 66;
+  static const int CX = 136, CZ = 66;
   std::vector<std::vector<int>> cell;
   struct Corner {
     int n;
@@ -50426,6 +50514,11 @@ struct WalkNet {
       float x = s ? NJ_AV[0] + NJ_HW + 2 : NJ_AV[2] - NJ_HW - 1.8f, h = s ? BR_HW + 3 : 11;
       stops(x, NJ_ST[0], BR_Z - h, NY, TOWN, -1.2f, 1.2f, nz, 3, 9300 + s * 4);
       stops(x, BR_Z + h, NJ_ST[9], NY, TOWN, -1.2f, 1.2f, nz, 3, 9301 + s * 4);
+    }
+    int valeBlock=9400;
+    for(float x:{-2360.f,-2200.f})for(float z:{-900.f,-760.f,-600.f,-440.f}){
+      float a=z+(z==-760?6.5f:4.8f),b=z+(z==-900?133.5f:155.2f);
+      loop({{x+4.35f,a},{x+155.65f,a},{x+155.65f,b},{x+4.35f,b}},1.4f,2.7f,NJ_Y,valeBlock++,TOWN);
     }
     crossings();
     for (int k = 0; k < (int)link.size(); k += 2)
@@ -52637,7 +52730,7 @@ struct Life {
   // What the owner has to say depends on what he has just lost.
   static const Lines &robbed(int car) {
     const int k = car >= 0 ? cars.v[car].kind : 0;
-    return k >= VK_SPORTBIKE ? L_JACKBIKE : k == VK_BUS ? L_JACKBUS : k == VK_TRUCK || k == VK_VAN ? L_JACKTRUCK : k == VK_POLICE ? L_JACKCOP : L_JACKED;
+    return !fourWheels(k) ? L_JACKBIKE : k == VK_BUS ? L_JACKBUS : k == VK_TRUCK || k == VK_VAN ? L_JACKTRUCK : k == VK_POLICE ? L_JACKCOP : L_JACKED;
   }
   // Puts somebody on the ground here who was somewhere else until now: a driver pulled out of his car. from: his pose this instant; car: what he fell out of.
   int eject(vec3 p, float yaw, const Look &k, const Skel *from = nullptr, vec3 v = {0, 0, 0}, int car = -1, bool stopped = false) {
@@ -54739,7 +54832,7 @@ struct Police {
   bool lineFree(vec3 o, vec3 to, int self);
   vec3 outOfCars(vec3 p, float r);
   vec3 mark(bool tyre = false);
-  int unit(int kind, vec3 p, float yaw, int crew, int task);
+  int unit(int kind, vec3 p, float yaw, int crew, int task, bool law = true);
   void drive(int i, float dt);
   void getOut(int i);
   void dispatch(float dt);
@@ -56440,6 +56533,7 @@ struct Player {
   int lockNpc = -1, lockCar = -1;
   vec3 aimDir{1, 0, 0}, aimAt, camEye;
   bool aiming = false, lookBack = false;
+  GpuMesh turbineBase, turbineSpin;
   GpuMesh gun[WP_N];
   float turn = 0,
         mouseT = 0;  // aimAt: the point being aimed at; camEye: written by the camera; turn: aiming with the keys alone, left and right turn the camera
@@ -57395,7 +57489,7 @@ struct Player {
     return h + aimDir * (handTip(hero.weapon) + .05f) + vec3{0, .08f, 0};
   }
   void arms(const Input &in, float dt) {
-    for (int k = 0; k < WP_N; k++)
+    for (int k = 0; k <= WP_RPG; k++)
       if (in.hit[K_1 + k] && hero.has[k] && hero.weapon != k) {
         hero.weapon = k;
         snd.play(k >= WP_PISTOL ? SX_RELOAD : SX_CATCH, .5f);
@@ -57415,7 +57509,7 @@ struct Player {
     if (!q || (lockNpc >= 0 && (!life.npc[lockNpc].on || len(chestOf(lockNpc) - eye) > 55)) || (lockCar >= 0 && !cars.v[lockCar].on)) lockNpc = lockCar = -1;
     if (int a, b; lockNpc >= NPC_N && life.npc[lockNpc].rag >= 0 && pick(eye, aimDir, 42, .55f, a, b) && a >= NPC_N)
       lockNpc = a;  // one policeman down: on to the next
-    bool fire = gunOut() && (((hero.weapon == WP_SMG || hero.weapon == WP_RIFLE) ? in.down[K_KICK] || in.down[K_FIRE] : in.hit[K_KICK] || in.hit[K_FIRE]));
+    bool fire = gunOut() && (((hero.weapon == WP_SMG || hero.weapon == WP_RIFLE || hero.weapon==WP_TURBINE) ? in.down[K_KICK] || in.down[K_FIRE] : in.hit[K_KICK] || in.hit[K_FIRE]));
     aiming = free && (q || mouse || (gunOut() && (holdT > 0 || fire)));
     if (aiming) {
       vec3 at;
@@ -57641,6 +57735,25 @@ struct Player {
     flashT = .045f;
     vec3 m = muzzle(), d = norm(aimAt - m);
     if (dot(d, aimDir) < .5f) d = aimDir;
+    if(hero.weapon>=WP_MARSHAL){
+      const bool coach=hero.weapon==WP_COACH,turbine=hero.weapon==WP_TURBINE;
+      const vec3 paint=hero.weapon==WP_MARSHAL?m:arcadePaintTip(hero.weapon);
+      fireT=coach?.82f:turbine?.064f:.44f;
+      shake=std::max(shake,coach?.19f:turbine?.045f:.12f);
+      audibleGunshot(m,-1,DR_PLAYER,turbine?SX_SMG:SX_SHOT,.94f,coach?.59f:turbine?.85f:.77f,1);
+      if(coach)snd.play(SX_CLANK,.32f,0,.68f);
+      if(!coach&&!turbine)snd.play(SX_RELOAD,.26f,0,1.34f);
+      fx.flash(paint,d);
+      fx.burst(paint,d*14,coach?14:4,1.7f,coach?vec3{6,2,.4f}:vec3{4,5,7},.7f,.023f,Fx::SPARK,0,.085f);
+      if(coach){
+        vec3 across=norm(cross(d,{0,1,0})),up=cross(across,d);
+        for(int i=-2;i<=2;++i)
+          bullet(m,norm(d+across*(i*.046f)+up*(r.r(-.036f,.036f))),26,.215f,DR_PLAYER,-1);
+      }else if(turbine){
+        bullet(m,norm(d+r.dir()*.041f),72,.18f,DR_PLAYER,-1);
+      }else bullet(m,d,100,.79f,DR_PLAYER,-1);
+      return;
+    }
     if(comet) {
       // Check the short space between the hands and the prop tip. A close
       // wall must not let a newly spawned shot appear on the far side.
@@ -59090,12 +59203,15 @@ struct Player {
       side({.010f,.142f},{.031f,.142f},{.055f,.166f},{.036f,.166f},y+sign*.006f,sun);
     }
     gun[WP_RPG].upload(m);
+#include "vale/cabinet.inc"
   }
   // The artist's two sockets are inside the actual rear handle and fore pad.
   // J_HA is a wrist, not a palm. Work from the very same curled-finger space
   // as drawPerson/handMesh, including the hand template scale.
-  static bool fittedProp(int w) { return w==WP_RIFLE || w==WP_RPG; }
+  static bool fittedProp(int w) { return w==WP_RIFLE || w==WP_RPG || w==WP_COACH || w==WP_TURBINE; }
   static vec3 gripSocket(int w,int hand) {
+    if(w==WP_COACH)return hand?vec3{}:vec3{.25f,0,.045f};
+    if(w==WP_TURBINE)return hand?vec3{}:vec3{.201f,0,-.013f};
     return hand ? (w==WP_RIFLE ? vec3{.005f,0,-.002f} : vec3{.001f,0,.005f})
                 : (w==WP_RIFLE ? vec3{.228f,0,.022f} : vec3{.161f,0,.005f});
   }
@@ -59122,11 +59238,12 @@ struct Player {
     vec3 z=norm(cross(side,x));
     // Keep the mild long-prop follow-through in presentation; no change to simulation.
     const float b=sqrtf(sat(spring)) * a;
-    x=norm(x+z*((comet?.15f:.047f)*b));
+    x=norm(x+z*((comet?.15f:w==WP_COACH?.105f:w==WP_TURBINE?.024f:.047f)*b));
     z=norm(cross(side,x));
     vec3 ch=k.j[J_CHEST];
     vec3 h=ch+(fw*lerp(.196f,.224f,a)+rt*lerp(.052f,.090f,a)+U*lerp(-.135f,.055f,a))*sc;
     if(comet) h+=(rt*.018f-U*lerp(.017f,.057f,a))*sc; // nest the broad fairing below the eye line
+    if(w==WP_TURBINE)h+=(rt*.094f-U*.192f)*sc;
     h+=(-x*(comet?.064f:.031f)+z*(comet?.017f:.008f))*b;
     mat4 X=frame(x,-side,z,h);
     const float hs=fem?.84f:.93f;
@@ -59153,7 +59270,12 @@ struct Player {
     if (w <= 0 || w >= WP_N) return;
     if (!gun[w].n) makeGuns();
     if(fitted) {
-      R.inst(&gun[w],*fitted);
+      if(w==WP_TURBINE) {
+        R.inst(&turbineBase,*fitted);
+        float spin=clampf(1.1f-holdT,0,.53f);
+        float angle=spin*(23.f-12.f*spin);
+        R.inst(&turbineSpin,*fitted*mTrans({0,0,.108f})*mQuat(qaxis({1,0,0},angle))*mTrans({0,0,-.108f}));
+      } else R.inst(&gun[w],*fitted);
       if(item & 16) R.light(xform(*fitted,{handTip(w),0,w==WP_RPG?.142f:.108f}),vec3{3.8f,2.1f,.75f},3.6f);
       return;
     }
@@ -60224,13 +60346,13 @@ void Police::watch(float dt) {
 }
 
 // ---- cars ----
-int Police::unit(int kind, vec3 p, float yaw, int crew, int task) {
+int Police::unit(int kind, vec3 p, float yaw, int crew, int task, bool law) {
   int i = 0;
   while (i < UNITS && u[i].on) i++;
   if (i == UNITS) return -1;
   if (kind == VK_VAN)
     while (((cars.gens + 1) * 2654435761u) >> 17 & 3) cars.gens++;  // a plain van without a plumber's name on it
-  int c = cars.spawn(kind, p, yaw, task == Squad::BLOCK ? VM_PARKED : VM_SIM, kind == VK_POLICE ? vec3{-1, 0, 0} : vec3{.016f, .018f, .024f});
+  int c = cars.spawn(kind, p, yaw, task == Squad::BLOCK ? VM_PARKED : VM_SIM, kind == VK_POLICE ? vec3{-1, 0, 0} : vec3{.016f, .018f, .024f}, law && task != Squad::CROOK);
   if (c < 0) return -1;
   Vehicle &v = cars.v[c];
   v.driver = DR_COP;
@@ -60252,7 +60374,7 @@ int Police::unit(int kind, vec3 p, float yaw, int crew, int task) {
   return i;
 }
 int Police::gang(int kind, vec3 p, float yaw, int crew, int weapon) {
-  int i = unit(kind, p, yaw, crew, Squad::CHASE);
+  int i = unit(kind, p, yaw, crew, Squad::CHASE,false);
   if (i < 0) return -1;
   u[i].law = false;
   u[i].weapon = weapon;
@@ -60299,27 +60421,12 @@ void Police::callOff() {
       n.unit = -1;
     }
 }
-// Makes room in the pool of vehicles: the farthest one nobody would miss goes.
+// How many additional law vehicles can be dispatched now?
 int Police::room() {
-  int n = 0, b = -1;
-  float bd = 60;
-  for (auto &c : cars.v) {
-    if (!c.on) {
-      n++;
-      continue;
-    }
-    if (c.mission || c.driver == DR_PLAYER || c.id == hero.veh || c.stolen) continue;
-    float d = len(c.p - hero.p);
-    if (d > bd && ::unseen(c.p, 60)) {
-      bd = d;
-      b = c.id;
-    }
-  }
-  if (n < 4 && b >= 0) {
-    cars.remove(b);
-    n++;
-  }
-  return n;
+  // Dispatch may never recycle a civilian to make room.
+  int free=0;
+  for(int i=CIV_SLOTS;i<VEH_MAX;++i) free+=!cars.v[i].on;
+  return free;
 }
 // A place on the road between r0 and r1 metres from the player that he cannot see. side: 1 on the way he is going, -1 behind him and heading the same way, 0
 // anywhere.
@@ -61241,61 +61348,8 @@ void Police::write(Snap &s, int only) const {
   for (auto &m : u)
     if (m.on && m.law && n < 6 && cars.v[m.car].on && cars.v[m.car].gen == m.gen && cars.v[m.car].kind != VK_POLICE) l.armour[n++] = (int16_t)m.car;
 }
-static void chopperMesh(Mesh &o, Mesh &blades, Mesh &strip) {
-  MB m(&o);
-  const vec3 navy = rgb(0x16233f), white = rgb(0xdadde2);
-  auto ring = [&](float x, float y, float h, float w, vec3 c) { return Ring{{x, y, 0}, {0, h, 0}, {0, 0, w}, c, M_CARPAINT, .28f}; };
-  const Ring body[] = {ring(2.75f, 1.02f, .10f, .12f, navy), ring(2.5f, 1.06f, .36f, .42f, navy),   ring(1.9f, 1.18f, .62f, .74f, navy),
-                       ring(1.0f, 1.32f, .84f, .94f, navy),  ring(.1f, 1.42f, .95f, 1.0f, navy),    ring(-.9f, 1.5f, .90f, .96f, navy),
-                       ring(-1.7f, 1.68f, .62f, .66f, navy), ring(-2.4f, 1.92f, .34f, .32f, white), ring(-3.1f, 1.98f, .29f, .27f, white),
-                       ring(-3.3f, 2.0f, .28f, .26f, navy),  ring(-4.6f, 2.1f, .22f, .20f, navy),   ring(-6.4f, 2.28f, .15f, .13f, navy)};
-  m.loft(body, 12, 18, true, .82f);
-  m.st = S(0x0a0f16, M_CARPAINT, .06f);
-  m.ball({1.45f, 1.52f, 0}, {1.12f, .66f, .82f}, 18, 10);
-  for (float z : {-1.f, 1.f}) {
-    m.quad({.75f, 1.35f, z * 1.012f}, {-.75f, 1.42f, z * 1.02f}, {-.75f, 1.98f, z * .86f}, {.75f, 1.95f, z * .84f});
-    m.quad({.75f, 1.95f, z * .84f}, {-.75f, 1.98f, z * .86f}, {-.75f, 1.42f, z * 1.02f}, {.75f, 1.35f, z * 1.012f});
-  }
-  m.st = S(navy, M_CARPAINT, .3f);
-  m.box({-.35f, 2.42f, 0}, {.85f, .24f, .36f});
-  m.st = S(0x24272c, M_METAL, .4f, 0, .6f);
-  m.cyl({0, 2.5f, 0}, {0, 3.02f, 0}, .10f, .08f, 10);
-  m.ball({0, 3.02f, 0}, {.2f, .1f, .2f}, 10, 6);
-  m.cyl({-1.0f, 2.45f, .28f}, {-1.6f, 2.5f, .34f}, .12f, .14f, 10);
-  m.st = S(0x2a2d33, M_METAL, .45f, 0, .5f);
-  for (float z : {-1.08f, 1.08f}) {
-    m.tube({{-1.75f, .06f, z}, {1.55f, .06f, z}, {2.0f, .14f, z}, {2.25f, .34f, z}}, .045f, 8);
-    for (float x : {-.95f, .85f}) m.cyl({x, .06f, z}, {x, .72f, z * .55f}, .04f, .05f, 8, false);
-  }
-  m.st = S(navy, M_CARPAINT, .3f);
-  m.box({-6.25f, 2.9f, 0}, {.32f, .72f, .035f});
-  m.box({-6.05f, 1.86f, 0}, {.22f, .34f, .03f});
-  m.box({-5.2f, 2.2f, 0}, {.22f, .025f, 1.05f});
-  m.st = S(0x1a1c20, M_METAL, .4f, 0, .5f);
-  for (int i = 0; i < 6; i++) {
-    float t = i * PI / 3;
-    m.box({-6.3f + cosf(t) * .45f, 2.75f + sinf(t) * .45f, .2f}, {.06f + .38f * fabsf(cosf(t)), .06f + .38f * fabsf(sinf(t)), .01f});
-  }
-  m.st = S(0x15171b, M_METAL, .4f, 0, .5f);
-  m.cyl({1.9f, .48f, 0}, {2.15f, .36f, 0}, .17f, .2f, 14);
-  m.st = S(0xfff4d8, M_GLOW, .5f, 5);
-  m.cyl({2.15f, .36f, 0}, {2.16f, .355f, 0}, .17f, .17f, 14);
-  for (float z : {-1.f, 1.f}) {
-    m.st = S(0xffffff, M_SIGN, .45f);
-    vec3 a{-.35f - .8f * z, 1.02f, z * 1.03f}, b{-.35f + .8f * z, 1.02f, z * 1.03f}, up{0, .36f, -z * .012f};
-    m.quadUV(a, b, b + up, a + up, LawSigns::side);
-    vec3 c{-4.0f - .5f * z, 2.0f, z * .235f}, d{-4.0f + .5f * z, 2.0f, z * .235f};
-    m.quadUV(c, d, d + vec3{0, .24f, 0}, c + vec3{0, .24f, 0}, LawSigns::tail);
-  }
-  MB r(&blades);
-  r.st = S(0x17191d, M_METAL, .5f, 0, .4f);
-  for (int i = 0; i < 4; i++) {
-    r.X = mQuat(qaxis({0, 1, 0}, i * PI / 2));
-    r.box({2.7f, 0, 0}, {2.35f, .018f, .13f});
-    r.st = S(i & 1 ? 0xd8b020 : 0x17191d, M_METAL, .5f, 0, .4f);
-    r.box({4.95f, 0, 0}, {.12f, .019f, .132f});
-    r.st = S(0x17191d, M_METAL, .5f, 0, .4f);
-  }
+#include "vale/airframes.inc"
+static void spikeMesh(Mesh &strip) {
   MB s(&strip);
   s.st = S(0x202226, M_RUBBER, .8f);
   s.box({0, .012f, 0}, {.5f, .012f, .16f});
@@ -61304,12 +61358,10 @@ static void chopperMesh(Mesh &o, Mesh &blades, Mesh &strip) {
     for (float z : {-.09f, .09f}) s.cyl({-.47f + i * .0627f, .02f, z}, {-.47f + i * .0627f, .085f, z}, .004f, .0005f, 5, false);
 }
 void Police::draw(MB &b, const Snap &s, const View &v) {
-  static GpuMesh body, blades, spikes, side[2];
-  if (!body.n) {
-    Mesh o, r, k;
-    chopperMesh(o, r, k);
-    body.upload(o);
-    blades.upload(r);
+  static GpuMesh spikes, side[2];
+  if (!spikes.n) {
+    Mesh k;
+    spikeMesh(k);
     spikes.upload(k);
     for (int van = 0; van < 2; van++) {  // lettering for the armoured trucks, in body axes and fine enough to buckle with the door it is on
       Mesh t;
@@ -61384,8 +61436,8 @@ void Police::draw(MB &b, const Snap &s, const View &v) {
   if (s.law.heli) {
     const LawS &l = s.law;
     mat4 X = mTrans(l.p) * mQuat(l.q);
-    R.inst(&body, X);
-    R.inst(&blades, X * mTrans({0, 3.04f, 0}) * mQuat(qaxis({0, 1, 0}, l.rotor)));
+    Kite::show(2,X,l.rotor);
+
     vec3 o = l.p + qrot(l.q, {2.1f, .4f, 0}), d = norm(l.beam - o);
     float day = 1 - night, bl = fmodf(s.t, 1.1f);
     R.light(o, vec3{1, .96f, .86f} * (night * 21 + day * 4), len(l.beam - o) * 1.5f + 12, d, .9925f);
@@ -61976,6 +62028,11 @@ struct Lots {
       vec3 p = g - f * 7 + r * ((i - 1.5f) * 1.7f);
       spot.push_back({i == 3 ? VK_BMX : i == 2 ? VK_SCOOTER : VK_SPORTBIKE, p.x, p.z, PIT_Y + 4, atan2f(f.z, f.x), 0});
     }
+    spot.push_back({VK_TAMARACK,-2168,-475,Y,0,0});
+    spot.push_back({VK_SUV,-2168,-480,Y,0,0});
+    spot.push_back({VK_RIDGE,-2462,-168,Y,0,0});
+    spot.push_back({VK_TAMARACK,-2421,-179,Y,0,0});
+    spot.push_back({VK_TAMARACK,-2706,-631,Y,q,0});
     held.resize(spot.size());
   }
   // A clear stall for this vehicle near the spot, once its tile is there to stand on.
@@ -62004,7 +62061,7 @@ struct Lots {
     if (spot.empty()) init();
     if (tick++ % 30) return;
     int n = 0;
-    for (auto &v : cars.v) n += v.on;
+    for (auto &v : cars.v) n += v.on && v.id<CIV_SLOTS;
     for (size_t i = 0; i < spot.size(); i++) {
       const Spot &s = spot[i];
       Held &h = held[i];
@@ -62021,7 +62078,7 @@ struct Lots {
         }
       } else if (h.gone) {
         if (d > 320) h.gone = false;
-      } else if (vec3 p; d < 125 && n < VEH_MAX - 12 && place(s, p)) {
+      } else if (vec3 p; d < 125 && n < CIV_SLOTS - 12 && place(s, p)) {
         h.car = cars.spawn(s.kind, p, s.yaw);
         if (h.car >= 0) {
           h.gen = cars.v[h.car].gen;
@@ -63976,7 +64033,7 @@ struct Moments {
   static std::string money(long v) { return "$" + commas(v); }
   static std::string a_(int kind) {
     static const char *n[VK_N] = {"A CAB", "A SEDAN", "A COMPACT", "A SPORTS CAR", "A MUSCLE CAR", "AN SUV",    "A LIMO",   "A POLICE CAR",
-                                  "A VAN", "A TRUCK", "A BUS",     "A MOTORCYCLE", "A CHOPPER",    "A SCOOTER", "A BICYCLE"};
+                                  "A VAN", "A TRUCK", "A BUS",     "A MOTORCYCLE", "A CHOPPER",    "A SCOOTER", "A BICYCLE", "A PICKUP", "A MONSTER TRUCK"};
     return n[kind];
   }
   void close() {
@@ -64789,7 +64846,7 @@ inline float Traffic::density(int id) const {
   if (q.kind == RK_STREET) k *= stHW(33) < q.hw ? .85f : ds == DS_HELLS || ds == DS_TURTLE ? .55f : .72f;
   if (q.kind == RK_BROADWAY) k *= 1.05f;
   if (l.spd > 16) k = std::min(k, 3.4f);
-  return k * day * .01f * geo[id].ease;
+  return 1.25f * k * day * .01f * geo[id].ease;
 }
 inline int Traffic::kindFor(int id) {
   const Lane &l = gMap.lane[id];
@@ -64803,7 +64860,7 @@ inline int Traffic::kindFor(int id) {
                      nj[] = {3, 36, 17, 1.2f, 6, 18, .8f, 1.6f, 9, 6, 0, 1.4f, 2.2f, .6f, 0};
   const float *t = q.kind == RK_JERSEY ? nj : ds == DS_HELLS || ds == DS_PIERS || ds == DS_BRIDGE || ds == DS_TURTLE ? hell : city;
   float w[VK_N], sum = 0;
-  for (int k = 0; k < VK_N; k++) w[k] = t[k];
+  for (int k = 0; k < VK_N; k++) w[k] = k==VK_RIDGE ? 0 : k==VK_TAMARACK ? (q.kind==RK_JERSEY?17.f:1.f) : t[k];
   if (l.right < 0 && (q.kind == RK_AVENUE || q.hw > 8) && !fast && ds != DS_JERSEY) w[VK_BUS] = night ? 3 : 11;
   if (night) {
     w[VK_CAB] *= 1.4f;
@@ -65018,10 +65075,10 @@ inline void Traffic::coverage(vec3 c) {
 inline void Traffic::refill(vec3 c) {
   // jam: share of drivers who have been standing for long without a red light. The more it is, the fewer come and the sooner those out of sight leave, so that
   // a full junction clears again. Every lane has its own share, but lanes that a green light has just emptied would draw in more and more cars, so there is a
-  // limit for all of them together too. A chase empties the streets: people hear it coming
+  // limit for all of them together too.
   coverage(c);
   if (act.empty()) return;
-  const float few = ease * (1 - .6f * sat(jam * 8 - .1f)) * (hero.heat > 2 ? .38f : hero.heat > 1 ? .55f : 1.f), soon = 1 + 2.5f * sat(jam * 8 - .1f);
+  const float few = ease * (1 - .6f * sat(jam * 8 - .1f)), soon = 1 + 2.5f * sat(jam * 8 - .1f);
   float all = 0;
   for (auto &q : act) all += q.want * gMap.lane[q.lane].len;
   all = (all * 1.2f + 60) * few;
@@ -65044,7 +65101,7 @@ inline void Traffic::refill(vec3 c) {
   if (!clean) return;
   const float w = a.wait * soon;
   jam += ((a.wait > 12) - jam) * .0015f;
-  if (d > GONE || (d > (hero.heat > 1 ? 60 : 110) && ord.size() > all * 1.06f && !seen(a.p)) || (d > 120 && w > 10 && !seen(a.p)) ||
+  if (d > GONE || (d > 110 && ord.size() > all * 1.06f && !seen(a.p)) || (d > 120 && w > 10 && !seen(a.p)) ||
       (d > 60 && a.slow > 48 && !seen(a.p)) || (d > 90 && w > 22 && !seen(a.p)) || (d > 45 && w > 45 && !seen(a.p)) ||
       (d > 170 && gMap.lane[a.plan[0]].link == false && hi[a.plan[0]] - lo[a.plan[0]] > 3 + 26 * gMap.lane[a.plan[0]].len * .01f && !seen(a.p)))
     drop(a);
@@ -65192,8 +65249,8 @@ inline void Traffic::step(float dt, vec3 c) {
 // The nearest drivers hold slots in `cars`. Either side of the border looks the same, so this may happen in plain sight.
 inline void Traffic::promote(vec3 c) {
   int other = 0;
-  for (auto &v : cars.v) other += v.on && !slot[v.id];
-  const int room = std::max(0, VEH_MAX - KEEP - other);
+  for (auto &v : cars.v) other += v.on && v.id<CIV_SLOTS && !slot[v.id];
+  const int room = std::max(0, CIV_SLOTS - KEEP - other);
   const int most = std::max(0, room - std::min(room, std::max(parkClose, std::min(kerb, room / 3))));
   const vec3 q = c + flat(hero.v) * .7f;
   static std::vector<std::pair<float, int>> o;
@@ -65271,13 +65328,13 @@ inline void Traffic::parked(vec3 c) {
   }
   int other = 0, moving = 0;
   for (auto &v : cars.v)
-    if (v.on) {
+    if (v.on && v.id<CIV_SLOTS) {
       if (!slot[v.id])
         other++;
       else if (slot[v.id] < PARKED)
         moving++;
     }
-  const int room = std::max(0, VEH_MAX - KEEP - other);
+  const int room = std::max(0, CIV_SLOTS - KEEP - other);
   parkClose = 0;
   const vec3 q = c + flat(hero.v) * .5f;
   static std::vector<std::pair<float, int>> o;
@@ -65398,7 +65455,7 @@ inline void Traffic::parked(vec3 c) {
 // ---- how they drive ----------------------------------------------------------
 // think() looks at the road ahead and asks for an acceleration, move() carries it out, ponder() takes the slower decisions: lanes, stops, horns.
 
-static const float HANDS[VK_N] = {1, 1, 1.12f, 1, 1, 1, .8f, 1, .95f, .82f, .72f, 1.25f, 1.15f, 1.15f, 1.15f};  // how briskly each kind takes a bend
+static const float HANDS[VK_N] = {1, 1, 1.12f, 1, 1, 1, .8f, 1, .95f, .82f, .72f, 1.25f, 1.15f, 1.15f, 1.15f,.97f,.78f};  // how briskly each kind takes a bend
 
 inline int Traffic::pick(const Agent &a, int id) {  // the way across the next junction
   const auto &nx = gMap.lane[id].next;
@@ -66038,7 +66095,7 @@ inline void Traffic::blow(Agent &a, float loud) {
   a.honk = r.r(.35f, .75f);
   if (clock_ < gTime - .001f || (gTime - hornAt < .16f && gTime >= hornAt)) return;
   hornAt = gTime;
-  static const float P[VK_N] = {1, .94f, 1.22f, 1.05f, .86f, .9f, .92f, 1, .97f, .72f, .66f, 1.3f, 1.05f, 1.55f, 1};
+  static const float P[VK_N] = {1, .94f, 1.22f, 1.05f, .86f, .9f, .92f, 1, .97f, .72f, .66f, 1.3f, 1.05f, 1.55f, 1,.86f,.65f};
   noiseAt(a.kind == VK_BMX ? SX_BELL : SX_HORN, a.p + vec3{0, 1, 0}, loud, P[a.kind] * lerp(.96f, 1.04f, (a.gen & 31) / 31.f));
   if (a.kind != VK_BMX) gEvents.push(EV_HORN, a.p, 1, a.car, a.drv);
 }
@@ -66524,7 +66581,7 @@ inline bool Traffic::rejoin(Agent &a,bool rolling) {
   return true;
 }
 inline bool Traffic::adopt(int car, bool steer) {
-  if (car < 0 || !cars.v[car].on || cars.v[car].driver < DR_CIVIL || slot[car]) return false;
+  if (car < 0 || car>=CIV_SLOTS || !cars.v[car].on || cars.v[car].driver < DR_CIVIL || slot[car]) return false;
   for (auto &a : ag)
     if (!a.on) {
       Vehicle &c = cars.v[car];
@@ -66725,7 +66782,7 @@ struct SignalArt {
 static SignalArt signalArt;
 inline void Traffic::drawSignals(MB &b, vec3 eye) {
   for (auto &o : extra)
-    if (o.kind >= VK_SPORTBIKE && o.driver >= 0)
+    if (!fourWheels(o.kind) && o.driver >= 0)
       if (float L = len(o.p - eye); L < 150) {
         bool lid = o.kind != VK_BMX;
         Look l = driverLook(o);
@@ -66900,8 +66957,8 @@ static void paintPlaces() {
 }
 
 // ---- what lies about ----
-enum PickKind { PU_TAPE, PU_FOOD, PU_ARMOR, PU_BAT, PU_PISTOL, PU_SMG, PU_BRIBE, PU_CASH, PU_RIFLE, PU_RPG, PU_N };
-static const unsigned PICK_COL[PU_N] = {0xff5fa2, 0x5fe07a, 0x4aa8ff, 0xffa24a, 0xffa24a, 0xff6a3a, 0xffd84a, 0x7af08a, 0x61dbc5, 0xfb6a49};
+enum PickKind { PU_TAPE, PU_FOOD, PU_ARMOR, PU_BAT, PU_PISTOL, PU_SMG, PU_BRIBE, PU_CASH, PU_RIFLE, PU_RPG, PU_MARSHAL, PU_COACH, PU_TURBINE, PU_N };
+static const unsigned PICK_COL[PU_N] = {0xff5fa2, 0x5fe07a, 0x4aa8ff, 0xffa24a, 0xffa24a, 0xff6a3a, 0xffd84a, 0x7af08a, 0x61dbc5, 0xfb6a49,0xeca44b,0xd26139,0xefce36};
 static int weaponPick(int k) {
   switch(k) {
     case PU_BAT: return WP_BAT;
@@ -66909,6 +66966,9 @@ static int weaponPick(int k) {
     case PU_SMG: return WP_SMG;
     case PU_RIFLE: return WP_RIFLE;
     case PU_RPG: return WP_RPG;
+    case PU_MARSHAL:return WP_MARSHAL;
+    case PU_COACH:return WP_COACH;
+    case PU_TURBINE:return WP_TURBINE;
     default: return WP_FISTS;
   }
 }
@@ -66954,6 +67014,12 @@ static const Pick PICKS[] = {
     {PU_ARMOR, {-78.6f, 1, 42.8f}, 250},
     {PU_RIFLE, {-78.6f, 1, 44.65f}, 2200}, // second table at Sal's
     {PU_RPG, {-78.6f, 1, 46.0f}, 4000},
+    {PU_MARSHAL,{-78.6f,1,47.98f},340},
+    {PU_COACH,{-78.6f,1,49.05f},920},
+    {PU_TURBINE,{-78.6f,1,50.12f},3100},
+    {PU_MARSHAL,{-2458,41,-483},340},
+    {PU_COACH,{-2458,41,-481.9f},920},
+    {PU_TURBINE,{-2458,41,-480.8f},3100},
 };
 static const int PICK_N = sizeof PICKS / sizeof *PICKS;
 
@@ -66967,7 +67033,9 @@ static const Booth SPRAY[] = {{"NO QUESTIONS AUTO PAINT", {-298.6f, CURB, -52}, 
                               {"NO QUESTIONS, NEW JERSEY", {-1724.4f, NJ_Y, 177}, 0}};
 static const int SPRAY_N = 3;
 static const Booth STALL[] = {{"SAL'S SURPLUS", {-78.6f, CURB, 41.6f}, 0},
-                              {"SAL'S SURPLUS", {-78.6f, CURB, 45.3f}, 0}};
+                              {"SAL'S SURPLUS", {-78.6f, CURB, 45.3f}, 0},
+                              {"SAL'S SURPLUS", {-78.6f,CURB,49.05f},0},
+                              {"SAL'S SURPLUS", {-2458,40,-481.9f},0}};
 static const Booth SAFE{"HOME", {54.6f, 1, -11.2f}, PI / 2}, WANTED{"ADOPTION LIST", {-1221, NJ_LOW, 604}, 0}, MOTORS{"MURRAY'S MOTORS", {-77, 1, 31.5f}, PI};
 
 // Sixty tapes of the skate video Mina shot all summer.
@@ -67496,12 +67564,12 @@ struct Places {
     if (w) {
       if (!hero.has[w]) hero.weapon = w;
       hero.has[w] = true;
-      hero.ammo[w] = std::min(400, hero.ammo[w] + (w == WP_BAT ? 1 : w == WP_PISTOL ? 34 : w == WP_RPG ? 4 : w == WP_RIFLE ? 64 : 90));
+      hero.ammo[w] = std::min(400, hero.ammo[w] + (w==WP_TURBINE?160:w==WP_MARSHAL?24:w==WP_COACH?16:w == WP_BAT ? 1 : w == WP_PISTOL ? 34 : w == WP_RPG ? 4 : w == WP_RIFLE ? 64 : 90));
       snd.play(SX_RELOAD, .7f);
     }
   }
   static const char *label(int kind) {
-    static const char *n[] = {"Tape", "Hot dog", "Vest", "Bat", "Pistol", "Submachine gun", "Bribe", "Cash", "Switchback rifle", "Comet RPG"};
+    static const char *n[] = {"Tape", "Hot dog", "Vest", "Bat", "Pistol", "Submachine gun", "Bribe", "Cash", "Switchback rifle", "Comet RPG","Marshal revolver","Coach shotgun","Turbine rotary"};
     return n[kind];
   }
   bool full(int kind) const { return kind == PU_FOOD ? hero.hp > .99f : kind == PU_ARMOR ? hero.armor > .99f : kind == PU_BRIBE ? hero.heat <= 0 : false; }
@@ -67589,6 +67657,11 @@ struct Places {
     }
     for (int i = 0; i < SPRAY_N; i++) gDash.blip(SPRAY[i].p, 0x4aa8ff, BI_SPRAY, false, SPRAY[i].name);
     for (auto &s : STALL) gDash.blip(s.p, 0xffa24a, BI_GUN, false, s.name);
+    gDash.blip({-2121,40,-498},0x83dbc2,BI_JOB,false,"Cider Vale singles");
+    gDash.blip(Vale::at(-2880,-387),0x83dbc2,BI_JOB,false,"Ida Links");
+    gDash.blip({-2480,40,-494},0x83dbc2,BI_JOB,false,"Bullseye");
+    gDash.blip({-2869,117,840},0xfbc861,BI_JOB,false,"Fox Ridge overlook");
+    gDash.blip({-1389,40,-558},0xfbc861,BI_JOB,false,"Hudson viewers");
     gDash.blip(SAFE.p, 0x5fe07a, BI_FRIEND, false, SAFE.name);
     if (len2(flat(SAFE.p - hero.p)) < 90 * 90) {
       vec3 p = onLand(SAFE.p);
@@ -70994,6 +71067,7 @@ enum Icon {
   IC_SWIM,
   IC_MAP,
   IC_KEY,
+  IC_COACH, IC_MARSHAL, IC_TURBINE,
   IC_N
 };
 
@@ -71455,6 +71529,22 @@ struct Ink {
         p.poly(W_, {{45,50},{56,50},{60,39},{48,37}});
         p.fill(K,15,51,3,13); p.fill(K,57,51,4,11);
         break;
+      case IC_MARSHAL:
+        p.poly(W_,{{5,16},{14,43},{12,53},{5,60},{12,68},{22,61},{47,65},{59,61},{91,61},{91,49},{55,48},{50,37},{29,37},{23,11}});
+        p.fill(W_,81,61,6,6);p.fill(K,31,43,17,17);
+        for(int j=0;j<3;j++)p.fill(W_,33,45+j*6,13,3);
+        bar(14,22,18,33,3,K);break;
+      case IC_COACH:
+        p.poly(W_,{{2,26},{2,49},{28,56},{91,56},{91,48},{68,47},{66,39},{24,39},{9,26}});
+        p.fill(W_,83,55,4,4);p.fill(K,30,46,10,4);
+        for(int j=0;j<5;j++)p.fill(K,45+j*4,40,2,7);
+        bar(32,40,27,29,6);break;
+      case IC_TURBINE:
+        p.fill(W_,6,37,44,28);p.disc(W_,26,37,13);
+        p.fill(W_,15,61,6,13);p.fill(W_,37,61,5,13);p.fill(W_,15,71,27,5);
+        for(int j=0;j<3;j++)p.fill(W_,48,40+j*8,46,5);
+        for(int j=0;j<2;j++)p.fill(W_,58+j*22,37,7,28);
+        p.disc(K,26,37,9);p.disc(W_,26,37,5);bar(40,40,40,25,7);break;
       case IC_HEART:
         p.disc(W_, 29, 62, 23);
         p.disc(W_, 67, 62, 23);
@@ -71838,6 +71928,7 @@ struct Ink {
   }  // the band along the side of a cab
 };
 static Ink ink;
+#include "vale/wheel.inc"
 // ============================================================================
 //  20. HUD
 //      Everything over the picture while the game runs. Crate stencil for
@@ -71902,6 +71993,10 @@ struct CabRide {
     a.push_back({"Central Park South", {(avX(A7)+avX(A6))*.5f,0,stZ(59)}});
     a.push_back({"Hudson piers", {avX(A12),0,stZ(45)+23}});
     a.push_back({"Palisade Heights, NJ", {NJ_AV[0],NJ_Y,-580}});
+    a.push_back({"Cider Vale, Foundry St", {-2207,NJ_Y,-760}});
+    a.push_back({"Kite Field", {-2782,NJ_Y,-600}});
+    a.push_back({"Ida Links", {-2860,NJ_Y,-440}});
+    a.push_back({"Fox Ridge", Vale::at(-2895,882)});
     return a;
   }
   static bool allowed() {
@@ -72713,6 +72808,7 @@ static const KeySheet &keySheet(int g) {
          {{"J", "Punch, swing, fire"},
           {"K", "Kick"},
           {"Q", "Aim, tap: next target"},
+          {"Hold I", "Weapon wheel   /   mouse or A D to choose"},
           {"1 - 6", "Fists / bat / pistol / SMG / rifle / RPG"},
           {"CLICK", "Left fires, right aims"}}},
         GAME}},
@@ -73084,8 +73180,8 @@ struct Hud {
       ink.shade(xr - 65, y, 66, 68, 13, 6, C(0, .45f));
       ink.box(xr - 64, y, 64, 64, 13, C(0xffffff));
       ink.box(xr - 60.5f, y + 3.5f, 57, 57, 10, C(Ink::CAB), C(0xf09a12), 2.2f, C(Ink::NIGHT));
-      static const int ic[WP_N] = {IC_FIST, IC_BAT, IC_PISTOL, IC_SMG, IC_RIFLE, IC_RPG};
-      ink.icon(ic[hero.weapon], xr - 32, y + 32, 43, C(Ink::NIGHT));
+      ink.icon(Loadout::symbols[Loadout::sector(hero.weapon)],xr-32,y+32,43,C(Ink::NIGHT));
+
     }
     if (hero.weapon >= WP_PISTOL) {
       int n = hero.ammo[hero.weapon];
@@ -73198,7 +73294,7 @@ struct Hud {
     ink.disc(cx, cy, r, C(0x1b1920, .90f));
     ink.ring(cx, cy, r + 3.4f, 1.3f, C(Ink::CAB, .95f));
     if (!pedal) {
-      float red = c->kind < VK_SPORTBIKE    ? FEEL[c->kind].red
+      float red = fourWheels(c->kind) ? FEEL[motorFamily(c->kind)].red
                   : c->kind == VK_SPORTBIKE ? 11500.f
                   : c->kind == VK_CHOPPER   ? 5600.f
                                             : 8200.f,
@@ -73324,7 +73420,7 @@ struct Hud {
       const float up = b > .01f ? 1.f : 0.f;
       lift = a < .3f ? up : damp(lift, up, 16, dt);
       y -= 32 * lift;
-      std::string n = DS_NAME[dist];
+      std::string n = hero.p.x<-1960 ? (hero.p.z>550?"FOX RIDGE":hero.p.z>100?"LAKE IDA":hero.p.x<-2600&&hero.p.z<-575?"KITE FIELD":"CIDER VALE, NJ") : DS_NAME[dist];
       Fx f = ol(2.8f, Ink::NIGHT, 2);
       f.track = .02f;
       Ink::Turn r(ink, 30, y, -.03f);
@@ -74437,7 +74533,7 @@ struct Chart {
       band({edge[i], edge[i] + vec2{11.f + 4 * (i & 1), 0}}, .8f, .5f, C(0x8c7f6c, .8f));  // hachures down the cliff face
     for (int k = -1; k < 10; k++)
       for (int i = 0; i < 4; i++) {
-        float x0 = i == 0 ? NJ_TOP - 6 : NJ_AV[i - 1] - 8, x1 = i < 3 ? NJ_AV[i] + 8 : -2100, z0 = k < 0 ? -1240 : NJ_ST[k] + 8,
+        float x0 = i == 0 ? NJ_TOP - 6 : NJ_AV[i - 1] - 8, x1 = i < 3 ? NJ_AV[i] + 8 : -1960, z0 = k < 0 ? -1240 : NJ_ST[k] + 8,
               z1 = k < 9 ? NJ_ST[k + 1] - 8 : 700;
         if (i == 0 && k == 9) continue;
         if (x0 - x1 < 10) continue;
@@ -74464,6 +74560,19 @@ struct Chart {
       band(t, 3.4f, 1, C(0x4e4130));
     }
     rect(-1310, -1240, RIVER_RD + 8, -1000, C(0x4f5146));
+    rect(-3320,-1138,-1960,1032,C(0x465138));
+    rect(-2380,-918,-2000,-264,C(0x615c4c));
+    rect(-3180,-778,-2680,-742,C(0x22232c));
+    rect(-3080,-435,-2600,-108,C(0x607a3f));
+    for(auto &trail:Vale::plan().trails)band(trail,1.8f,1,C(0xb29466));
+    for(auto &h:Vale::course){
+      band({h.tee,h.bend,h.flag},18,1,C(0x819857));
+      disc(h.flag.x,h.flag.y,11,C(0xb9c87a));
+    }
+    for(int j=-130;j<=130;j+=4){
+      float a=138*sqrtf(1-(j/134.f)*(j/134.f)),x=-2660-.22f*j;
+      rect(x-a,392+j,x+a,396+j,C(0x335879));
+    }
     // roads over it all, so that none is thinner than a line can be
     for (int pass = 0; pass < 2; pass++)
       for (auto &r : gMap.road) {
@@ -74846,6 +74955,14 @@ struct Chart {
     fx.ol = 1.8f;
     fx.drop = 1.2f;
     ink.icon(IC_ARROW, me.x, me.y, 17, Ink::C(0xffffff), fx, s.heading + e.a + PI / 2);
+    if (gDash.goalOn || gDash.pinOn) {
+      vec3 d=(gDash.goalOn?gDash.goal:gDash.pin)-s.pos;
+      float m=len(vec2{d.x,d.z});
+      char buf[32]; snprintf(buf,sizeof(buf),m<1000?"%s  %.0f M":"%s  %.2f KM",gDash.goalOn?"JOB":"PIN",m<1000?m:m/1000);
+      float x=cx+r*.86f,y=cy-r*.84f;
+      ink.box(x,y,116,26,6,Ink::C(0x14151d,.94f));
+      ink.text(FN_DIN,16,x+58,y+13,Ink::C(gDash.goalOn?0xffc531:0xff86bf),buf,0);
+    }
   }
 
   // ---- the big map ----
@@ -75007,6 +75124,13 @@ struct Chart {
     for (auto &d : ds) name(FN_MARK, clampf(24 * sqrtf(k / .5f), 17, 38), d.p, Ink::C(0xffffff, .80f), d.n, 0, .06f, 5);
     for (float z : {k < .55f ? 40.f : -330.f, 560.f})
       if (k >= .55f || z < 100) name(FN_DIN, 27, {-900, z}, Ink::C(0x7fb4c9, .9f), "HUDSON RIVER", -PI / 2, .30f, 4);
+    name(FN_DIN,22,{-2200,-665},Ink::C(0xffe6aa),"CIDER VALE",0,.14f,2);
+    name(FN_DIN,18,{-2900,-816},Ink::C(0xfaf2d8),"KITE FIELD",0,.17f,1);
+    name(FN_DIN,17,{-2820,-239},Ink::C(0xdafaaf),"GOLF",0,.19f,1);
+    name(FN_DIN,17,{-2120,-517},Ink::C(0xdafaaf),"TENNIS",0,.24f,1);
+    name(FN_DIN,17,{-2490,-512},Ink::C(0xffdfa1),"RANGE",0,.23f,1);
+    name(FN_DIN,20,{-2660,385},Ink::C(0xa6dbed),"LAKE IDA",0,.15f,1);
+    name(FN_DIN,20,{-2872,811},Ink::C(0xffeabd),"FOX RIDGE",0,.14f,2);
     name(FN_DIN, 24, {1960, 40}, Ink::C(0x7fb4c9, .9f), "EAST RIVER", -PI / 2, .30f, 2);
     const float fs = clampf(10.5f * sqrtf(k / .45f), 9.6f, 15);
     auto road = [&](vec2 at, const std::string &s_, float hw, float rot, float tr) {
@@ -75033,7 +75157,14 @@ struct Chart {
     for (int i = 0; i < 3; i++)
       for (float z : {-1010.f, -350.f, 300.f}) road({NJ_AV[i], z}, NJ_AV_NAME[i], NJ_HW, -PI / 2, .04f);
     for (auto &r : gMap.road)
-      if (r.kind == RK_JERSEY && k > .55f && fabsf(r.p[0].z - r.p.back().z) < 1) road({(r.p[0].x + r.p.back().x) * .5f, r.p[0].z}, r.name, NJ_HW, 0, .02f);
+      if (r.p[0].x>=-1740 && r.p.back().x>=-1740 && r.kind == RK_JERSEY && k > .55f && fabsf(r.p[0].z - r.p.back().z) < 1) road({(r.p[0].x + r.p.back().x) * .5f, r.p[0].z}, r.name, NJ_HW, 0, .02f);
+    if(k>.48f)for(auto &r:Vale::plan().roads) {
+      size_t i=r.p.size()/2;
+      if(k<.76f && (r.p.size()<50||r.width<4.4f))continue;
+      vec3 p=r.p[i],d=r.p[i+1]-r.p[i-1];
+      if(d.x<0)d=-d;
+      road({p.x,p.z},r.name,r.width,atan2f(d.z,d.x),.02f);
+    }
     for (float z : {-600.f, 430.f}) road({RIVER_RD, z}, "RIVER RD", NJ_HW, -PI / 2, .04f);
     for (float z : {-300.f, 600.f}) road({EDR_X, z}, "EAST RIVER DR", EDR_HW, -PI / 2, .04f);
     // what is where
@@ -75096,7 +75227,7 @@ struct Chart {
       ink.text(FN_STEN, 46, 36, 48, Ink::C(Ink::NIGHT), "THE MAP", -1);
     }
     const char *st = gMap.nameAt(w3);
-    std::string here = DS_NAME[districtAt(w3)];
+    std::string here = w3.x<-1960?"CIDER VALE, NJ":DS_NAME[districtAt(w3)];
     if (*st) here += std::string("   ") + st;
     Ink::Fx sh;
     sh.ol = 1.6f;
@@ -75250,7 +75381,7 @@ struct SaveOut {
   void row(const char *k, T *v, int n, double, double) {
     // Preserve the previous build's byte-identical normal checkpoint until a
     // new weapon actually has a reserve: a four-slot save is valid v1 data.
-    if (!strcmp(k,"ammo") && n == WP_N && v[WP_RIFLE] == 0 && v[WP_RPG] == 0) n = WP_SMG+1;
+    if (!strcmp(k,"ammo") && n==WP_N) while(n>WP_SMG+1 && !v[n-1]) --n;
     std::string o;
     for (int i = 0; i < n; i++) o += " " + say(v[i]);
     put(k, o);
@@ -75291,7 +75422,7 @@ struct SaveIn {
   template <class T>
   void row(const char *k, T *v, int n, double lo, double hi) {
     if (!mine(k)) return;
-    if (!strcmp(k,"ammo") && n == WP_N) v[WP_RIFLE]=v[WP_RPG]=0;
+    if (!strcmp(k,"ammo") && n==WP_N) std::fill(v,v+n,0);
     double q;
     for (int i = 0; i < n && next(q); i++) v[i] = (T)std::max(lo, std::min(hi, q));
   }
@@ -75654,6 +75785,8 @@ struct Tally {  // since the game was started
   }
 };
 
+#include "vale/play.inc"
+static FieldDay dayOut;
 struct Front {
   enum Page { HOME, KEYS, OPTIONS, STATS, CHART, CHEATS } page = HOME;
   int sel = 0, opt = 0, tab = GU_FOOT;
@@ -75797,7 +75930,7 @@ struct Front {
   struct CheatLine { int icon; const char *name, *detail; };
   static const CheatLine &cheatLine(int id) {
     static const CheatLine row[CH_N] = {
-      {IC_PISTOL, "All weapons", "Unlock the full kit, including Switchback rifle and Comet RPG. Keys 1-6 equip."},
+      {IC_PISTOL, "All weapons", "Includes Marshal, Coach and Turbine. Hold I on foot, move the mouse and release."},
       {IC_SMG, "Infinite ammo", "Fire owned guns without spending a round, even from an empty reserve."},
       {IC_HEART, "Refill health & armor", "Restore health, armor and stamina immediately."},
       {IC_SHIELD, "God mode", "Ignore player damage. Arrests and mission rules still apply."},
@@ -75826,13 +75959,16 @@ struct Front {
   void runCheat(int id, int dir) {
     switch (id) {
       case CH_GUNS:
-        for (int k = 0; k < WP_N; ++k) hero.has[k] = true;
+        for (int k = 0; k < WP_N; ++k) if(k<=WP_RPG || k>=WP_MARSHAL)hero.has[k] = true;
         hero.ammo[WP_PISTOL] = std::max(hero.ammo[WP_PISTOL], 120);
         hero.ammo[WP_SMG] = std::max(hero.ammo[WP_SMG], 300);
         hero.ammo[WP_RIFLE] = std::max(hero.ammo[WP_RIFLE], 180);
         hero.ammo[WP_RPG] = std::max(hero.ammo[WP_RPG], 12);
+        hero.ammo[WP_MARSHAL]=std::max(hero.ammo[WP_MARSHAL],72);
+        hero.ammo[WP_COACH]=std::max(hero.ammo[WP_COACH],48);
+        hero.ammo[WP_TURBINE]=std::max(hero.ammo[WP_TURBINE],400);
         if (hero.weapon < WP_PISTOL) hero.weapon = WP_PISTOL;
-        cheatMsg = "Kit issued. On foot: 5 Switchback rifle, 6 Comet RPG."; break;
+        cheatMsg="Kit issued. Hold I on foot to select a weapon.";break;
       case CH_AMMO:
         sandbox.unlimitedAmmo = !sandbox.unlimitedAmmo;
         cheatMsg = sandbox.unlimitedAmmo ? "Infinite ammo on. Your reserve is kept intact." : "Infinite ammo off. Normal ammo consumption restored."; break;
@@ -76473,6 +76609,14 @@ struct Front {
   // ---- everything flat, once per frame ----
   void paint(bool play, bool tape, const Snap &s, const View &v, float dt, GLuint fb, int pw, int ph) {
     ink.begin(fb, pw, ph);
+    if(play&&wheelMenu.open){wheelMenu.paint();ink.flush();return;}
+    if (play && dayOut.active()) {
+      if (dayOut.event == FieldDay::Flight)
+        chart.radar(s, v, dt, 112, ink.H - 116, 84, ink.dim);
+      dayOut.overlay();
+      ink.flush();
+      return;
+    }
     if(play && v.cabInterior) {
       // Real letterbox, not a squeezed render. Only the film and two matte bars remain.
       const float bar=roundf(ink.H*.14f);
@@ -76618,6 +76762,8 @@ SaveData Saves::take() const {
   return d;
 }
 void Saves::apply(const SaveData &d) {
+    if(dayOut.active())dayOut.resetActivity();
+    wheelMenu=Loadout();
   if(cabRide.phase!=CabRide::OFF) cabRide.clear();  // transient taxi contracts are never persisted
   Missions &M = missions;
   if (hero.mode == PM_ENTER) player.stopEnter();
@@ -76672,7 +76818,7 @@ void Saves::apply(const SaveData &d) {
   hero.hp = hero.stamina = 1;
   hero.cash = d.cash;
   hero.armor = d.armor;
-  hero.weapon = d.weapon;
+  hero.weapon=d.weapon>WP_RPG && d.weapon<WP_MARSHAL ? WP_FISTS : d.weapon;
   for (int i = 0; i < WP_N; i++) {
     hero.has[i] = d.guns >> i & 1;
     hero.ammo[i] = d.ammo[i];
@@ -76728,6 +76874,8 @@ void Saves::apply(const SaveData &d) {
 //  24. GAME LOOP + WINDOW
 // ============================================================================
 
+#include <fstream>
+#include "tests/gameplay/survey.inc"
 struct Game {
   enum Mode { TITLE, PLAY, REPLAY, PAUSE } mode = TITLE;
   Input in;
@@ -76766,6 +76914,7 @@ struct Game {
     traffic.init();
     police.init();
     missions.init();
+    dayOut.hangars();
     show(.95f);
     snd.prepare();
     sk8.respawn({-33, 0, -1}, 0);
@@ -76909,8 +77058,8 @@ struct Game {
   // One 120 Hz step of the whole world.
   void tick(bool control) {
     Input none;
-    const bool taxiKey = control && mode==PLAY && cabRide.keys(in);
-    const Input &k = control && !taxiKey && !missions.keys(in) ? in : none;
+    const bool taxiKey = control && !dayOut.active() && !wheelMenu.open && mode==PLAY && cabRide.keys(in);
+    const Input &k = control && !wheelMenu.open && !dayOut.active() && !taxiKey && !missions.keys(in) ? in : none;
     static double clock = 0;
     if ((float)clock != gTime) clock = gTime;
     clock += DT;
@@ -76922,7 +77071,7 @@ struct Game {
     hero.look = norm(hero.mode == PM_BOARD ? yawDir(cam.yaw) : yawDir(mcam.yaw) + vec3{0, -sinf(mcam.pitch), 0});
     stuntStep(DT);
     player.stepComets(DT);
-    player.step(k, DT);
+    if(!dayOut.active())player.step(k, DT);
     if (hero.mode == PM_BOARD) {
       sk8.step(k);
       hero.p = sk8.pos;
@@ -76949,6 +77098,12 @@ struct Game {
       front.tally.step(DT);
     missions.step(DT);
     if (mode == PLAY) cabRide.step(DT);
+    if(mode==PLAY)for(int j=0;j<Kite::count;++j){
+      const auto &a=dayOut.aircraft[j];
+      if(!a.parked)continue;
+      const char *name=j==0?"Kite 180":Kite::field[j].type==2?"Metro Air":"Heron";
+      gDash.blip(a.p,0x8bc4e7,BI_CAR,false,name);
+    }
     playable();
     nobodys();
     sane();
@@ -77035,6 +77190,16 @@ struct Game {
       return h;
     };  // consumed here, so a frame without a sim tick cannot toggle twice
     front.apply(dt);
+    if (mode == PLAY && dayOut.active()) {
+      if (pressed(K_PAUSE)) {
+        mode = PAUSE;
+        front.openPause();
+      } else if (dayOut.event == FieldDay::Flight && pressed(K_METHOD)) {
+        mode = PAUSE;
+        front.openMap(true);
+      }
+      return;
+    }
     if (mode == PLAY && pressed(K_CHEATS)) {
       mode = PAUSE;
       front.openPause();
@@ -77102,6 +77267,7 @@ struct Game {
     View v;
     bool was = mode == REPLAY;
     cabCinema.guard(mode==PLAY && !hud.help);
+    if(mode!=PLAY){wheelMenu.open=false;wheelMenu.block=false;}
     menu(dt);
     cabCinema.guard(mode==PLAY && !hud.help);
     if (mode == REPLAY) {
@@ -77123,11 +77289,15 @@ struct Game {
     }
     if (mode != REPLAY) {
       if (mode == PLAY) {
+        if((!dayOut.active() && wheelMenu.update(in)) || dayOut.input(in,dt)) {
+          memset(in.hit,0,sizeof in.hit);
+          in.mx=in.my=0;
+        }
         float g = Front::gainOf(front.gain);
         if(cabCinema.viewGen)cabCinema.look(in.mx*g,in.my*(front.invert?-g:g));
         else mcam.look(in.mx * g, in.my * (front.invert ? -g : g));
       }
-      if (mode != PAUSE && !was) acc += dt;
+      if (mode != PAUSE && !was) acc += wheelMenu.open?dt*.18f:dt;
       int n = 0;
       while (acc >= DT * .999 && n < 8) {
         tick(mode == PLAY);
@@ -77152,6 +77322,7 @@ struct Game {
         missions.film(v);
         cabCinema.guard(!hud.help);
         cabCinema.compose(v,shown,dt);
+        if (dayOut.active()) dayOut.camera(v);
         saves.step(dt);
       }
     }
@@ -77172,9 +77343,13 @@ struct Game {
   }
   void frame(float dt, GLuint fb, int pw, int ph) {
     dt = std::min(dt, .05f);
+    static SurveyCamera survey;
+    if(mode==PLAY)survey.before();
     View v = advance(dt);
     mix();
+    if(mode==PLAY)survey.view(v);
     draw(v, dt, fb, pw, ph);
+    if(mode==PLAY)survey.after(pw,ph);
   }
   void draw(const View &v, float dt, GLuint fb, int pw, int ph) {
     R.resizeWorld(pw, ph);
@@ -77187,8 +77362,9 @@ struct Game {
     MB b(&m);
     const Snap &s = shown;
     Kit::westLive(b, v.eye);
-    player.draw(b, s, v);
-    if ((s.flags & SNF_BOARD) && (s.mode == PM_BOARD || (len(s.boardP - v.eye) > .62f && len(v.eye - s.sk.j[J_HEAD]) > .42f)))
+    if (!dayOut.active()) player.draw(b, s, v);
+    if (mode != REPLAY) dayOut.render(b, v);
+    if (!dayOut.active() && (s.flags & SNF_BOARD) && (s.mode == PM_BOARD || (len(s.boardP - v.eye) > .62f && len(v.eye - s.sk.j[J_HEAD]) > .42f)))
       R.inst(&life.boardMesh, mTrans(s.boardP) * mQuat(s.boardQ));
     life.draw(b, s, v);
     drawDoorTrips(b,s,v);
